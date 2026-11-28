@@ -41,6 +41,7 @@ object LlamaAndroid {
         penaltyPresent: Float = 0.0f
     )
     external fun completion_loop(): String
+    external fun cancelGeneration()
     external fun autoSelectLevelForPrompt(prompt: String): Int
     external fun initWakeWord()
     external fun processAudioForWakeWord(audioData: ShortArray): Boolean

@@ -8,6 +8,9 @@
 #include <unistd.h>
 #include <unordered_map>
 #include <mutex>
+#include <atomic>
+#include <fstream>
+#include <algorithm>
 #include <sched.h>
 #include <ctime>
 #include "llama.cpp/include/llama.h"
@@ -17,14 +20,15 @@
 #define ANDROID_LOG_DEBUG(msg) __android_log_print(ANDROID_LOG_DEBUG, TAG, "%s", msg)
 #define ANDROID_LOG_ERROR(msg) __android_log_print(ANDROID_LOG_ERROR, TAG, "%s", msg)
 
-// Global state TODO: refactor this to make it better
 static struct llama_model *g_model = nullptr;
 static struct llama_context *g_ctx = nullptr;
 static struct llama_sampler *g_sampler = nullptr;
 static bool g_is_done = false;
+static std::atomic<bool> g_cancel_requested{false};
 static bool g_backend_initialized = false;
 static bool g_last_accel_state = false;
 static std::string g_last_backend_name = "CPU";
+static std::vector<llama_token> g_last_tokens;
 static std::mutex g_mutex;
 
 static void unload_model_internal() {
@@ -40,18 +44,52 @@ static void unload_model_internal() {
         llama_model_free(g_model);
         g_model = nullptr;
     }
+    g_last_tokens.clear();
     g_is_done = true;
 }
 
 static void pin_to_perf_cores() {
+    int num_cores = (int)sysconf(_SC_NPROCESSORS_CONF);
+    if (num_cores <= 0) num_cores = (int)std::thread::hardware_concurrency();
+    if (num_cores <= 0) return;
+
+    std::vector<long> max_freqs(num_cores, 0);
+    long highest_freq = 0;
+
+    for (int i = 0; i < num_cores; ++i) {
+        std::string path = "/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpufreq/cpuinfo_max_freq";
+        std::ifstream file(path);
+        if (file.is_open()) {
+            long freq = 0;
+            file >> freq;
+            max_freqs[i] = freq;
+            if (freq > highest_freq) highest_freq = freq;
+        }
+    }
+
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
-    for (int i = 4; i <= 7; ++i) {
-        CPU_SET(i, &cpuset);
+    int pinned_count = 0;
+
+    if (highest_freq > 0) {
+        long threshold = (long)(highest_freq * 0.85f);
+        for (int i = 0; i < num_cores; ++i) {
+            if (max_freqs[i] >= threshold) {
+                CPU_SET(i, &cpuset);
+                pinned_count++;
+            }
+        }
     }
-    if (sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) != 0) {
-        // Silently fail if not possible
+
+    // Fallback: If sysfs unreadable, pin to top half of cores
+    if (pinned_count == 0) {
+        int start_core = std::max(0, num_cores / 2);
+        for (int i = start_core; i < num_cores; ++i) {
+            CPU_SET(i, &cpuset);
+        }
     }
+
+    sched_setaffinity(0, sizeof(cpu_set_t), &cpuset);
 }
 
 static void llama_android_log_callback(ggml_log_level level, const char * text, void * user_data) {
@@ -86,7 +124,6 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_loadModel(
         unload_model_internal();
     }
 
-    // Handle backend hint
     const char *backend_hint = backend_hint_jni ? env->GetStringUTFChars(backend_hint_jni, nullptr) : nullptr;
     bool use_accel = (backend_hint && n_gpu_layers > 0 &&
                      (strcmp(backend_hint, "OpenCL") == 0 ||
@@ -95,7 +132,6 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_loadModel(
 
     llama_log_set(llama_android_log_callback, nullptr);
 
-    // Hardware mode change check
     std::string current_hint = (backend_hint && n_gpu_layers > 0) ? backend_hint : "CPU";
     if (g_backend_initialized && (use_accel != g_last_accel_state || current_hint != g_last_backend_name)) {
         ANDROID_LOG_DEBUG("Hardware backend mode changed, deinitializing for clean state...");
@@ -103,22 +139,16 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_loadModel(
         g_backend_initialized = false;
     }
 
-    // Force re-init if backend was deinitialized or if we want to change environment
     if (!g_backend_initialized) {
         try {
-            if (use_accel) {
-                ANDROID_LOG_DEBUG((std::string("Initializing llama.cpp with acceleration: ") + current_hint).c_str());
-            } else {
-                ANDROID_LOG_DEBUG("Initializing llama.cpp (CPU)");
-            }
+            ANDROID_LOG_DEBUG((std::string("Initializing llama.cpp backend mode: ") + current_hint).c_str());
             llama_backend_init();
             g_backend_initialized = true;
             g_last_accel_state = use_accel;
             g_last_backend_name = current_hint;
         } catch (const std::exception& e) {
-            ANDROID_LOG_ERROR((std::string("CRITICAL: llama_backend_init failed with exception: ") + e.what()).c_str());
+            ANDROID_LOG_ERROR((std::string("CRITICAL: llama_backend_init failed: ") + e.what()).c_str());
             if (use_accel) {
-                ANDROID_LOG_DEBUG("Attempting emergency fallback to CPU mode...");
                 llama_backend_init();
                 g_backend_initialized = true;
                 g_last_accel_state = false;
@@ -127,10 +157,6 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_loadModel(
                 if (backend_hint) env->ReleaseStringUTFChars(backend_hint_jni, backend_hint);
                 return -2;
             }
-        } catch (...) {
-            ANDROID_LOG_ERROR("CRITICAL: llama_backend_init failed with unknown exception");
-            if (backend_hint) env->ReleaseStringUTFChars(backend_hint_jni, backend_hint);
-            return -3;
         }
     }
 
@@ -154,8 +180,6 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_loadModel(
 
     if (mmproj_path_jni != nullptr) {
         const char *mmproj_path = env->GetStringUTFChars(mmproj_path_jni, nullptr);
-        ANDROID_LOG_DEBUG((std::string("MMProj Path: ") + mmproj_path).c_str());
-        // TODO: clip_model_load(mmproj_path)
         env->ReleaseStringUTFChars(mmproj_path_jni, mmproj_path);
     }
 
@@ -168,13 +192,6 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_loadModel(
     lparams.type_k = (enum ggml_type)kv_quant_k;
     lparams.type_v = (enum ggml_type)kv_quant_v;
     lparams.flash_attn_type = (enum llama_flash_attn_type)flash_attn;
-
-    ANDROID_LOG_DEBUG((std::string("Initializing context with n_ctx=") + std::to_string(lparams.n_ctx) +
-                       ", n_threads=" + std::to_string(lparams.n_threads) +
-                       ", n_gpu_layers=" + std::to_string(n_gpu_layers) +
-                       ", type_k=" + std::to_string(kv_quant_k) +
-                       ", type_v=" + std::to_string(kv_quant_v) +
-                       ", flash_attn=" + std::to_string(flash_attn)).c_str());
 
     g_ctx = llama_init_from_model(g_model, lparams);
 
@@ -196,7 +213,6 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_unloadModel(
         jobject /* this */
 ) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    ANDROID_LOG_DEBUG("Unloading model and freeing resources...");
     unload_model_internal();
 }
 
@@ -206,7 +222,6 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_deinitBackend(
         jobject /* this */
 ) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    ANDROID_LOG_DEBUG("Deinitializing llama.cpp backend completely...");
     llama_backend_free();
     g_backend_initialized = false;
 }
@@ -233,6 +248,15 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_getModelContextLength(
 }
 
 JNIEXPORT void JNICALL
+Java_com_example_serenitydroid_jni_LlamaAndroid_cancelGeneration(
+        JNIEnv *env,
+        jobject /* this */
+) {
+    g_cancel_requested = true;
+    g_is_done = true;
+}
+
+JNIEXPORT void JNICALL
 Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1init(
         JNIEnv *env,
         jobject /* this */,
@@ -246,6 +270,7 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1init(
         jfloat penalty_present
 ) {
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_cancel_requested = false;
     if (!g_model || !g_ctx) {
         g_is_done = true;
         return;
@@ -281,12 +306,35 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1init(
     llama_sampler_chain_add(g_sampler, llama_sampler_init_dist(seed));
 
     if (!prompt_tokens.empty()) {
-        llama_memory_clear(llama_get_memory(g_ctx), true);
-        llama_batch batch = llama_batch_get_one(prompt_tokens.data(), (int32_t)prompt_tokens.size());
-        if (llama_decode(g_ctx, batch) != 0) {
-            ANDROID_LOG_ERROR("llama_decode prompt failed");
-            g_is_done = true;
-            return;
+        size_t common_prefix = 0;
+        size_t max_prefix = std::min(g_last_tokens.size(), prompt_tokens.size());
+        while (common_prefix < max_prefix && g_last_tokens[common_prefix] == prompt_tokens[common_prefix]) {
+            common_prefix++;
+        }
+
+        if (common_prefix > 0) {
+            llama_memory_seq_rm(llama_get_memory(g_ctx), 0, (int32_t)common_prefix, -1);
+        } else {
+            llama_memory_clear(llama_get_memory(g_ctx), true);
+        }
+
+        g_last_tokens = prompt_tokens;
+
+        size_t start_idx = (common_prefix > 0) ? common_prefix : 0;
+        size_t batch_size = 512;
+
+        for (size_t i = start_idx; i < prompt_tokens.size(); i += batch_size) {
+            if (g_cancel_requested) {
+                g_is_done = true;
+                return;
+            }
+            size_t current_chunk = std::min(batch_size, prompt_tokens.size() - i);
+            llama_batch batch = llama_batch_get_one(&prompt_tokens[i], (int32_t)current_chunk);
+            if (llama_decode(g_ctx, batch) != 0) {
+                ANDROID_LOG_ERROR("llama_decode prompt batch failed");
+                g_is_done = true;
+                return;
+            }
         }
     }
     g_is_done = false;
@@ -298,7 +346,7 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1loop(
         jobject /* this */
 ) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_is_done || !g_model || !g_ctx || !g_sampler) {
+    if (g_cancel_requested || g_is_done || !g_model || !g_ctx || !g_sampler) {
         return env->NewStringUTF("[EOS]");
     }
 
@@ -317,25 +365,22 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1loop(
         if (n <= (int)sizeof(buf)) {
             token_str = std::string(buf, n);
         } else {
-            // Buffer was too small, allocate exactly what's needed
             std::vector<char> large_buf(n);
             llama_token_to_piece(vocab, new_token_id, large_buf.data(), n, 0, true);
             token_str = std::string(large_buf.data(), n);
         }
     }
 
-    // Gemma/Gemma2/Llama3/Qwen specific stop tags - precise tag matching
     std::string lower_token = token_str;
     std::transform(lower_token.begin(), lower_token.end(), lower_token.begin(), ::tolower);
     if (lower_token.find("<end_of_turn>") != std::string::npos ||
         lower_token.find("<start_of_turn>") != std::string::npos ||
-        lower_token.find("start_of_turn") != std::string::npos ||
         lower_token.find("<turn|") != std::string::npos ||
         lower_token.find("</s>") != std::string::npos ||
         lower_token.find("<|eot_id|>") != std::string::npos ||
         lower_token.find("<|eom_id|>") != std::string::npos ||
         lower_token.find("<|im_end|>") != std::string::npos ||
-        lower_token.find("<|start_header_id|>") != std::string::npos) {
+        lower_token.find("<channel|>") != std::string::npos) {
         g_is_done = true;
         return env->NewStringUTF("[EOS]");
     }
@@ -383,34 +428,17 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_getBackendName(
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_model) return env->NewStringUTF("NOT LOADED");
 
-    bool has_opencl = false;
-    bool has_htp = false;
-    bool has_vulkan = false;
-
-#ifdef GGML_USE_OPENCL
-    has_opencl = true;
-#endif
-#ifdef GGML_USE_HEXAGON
-    has_htp = true;
-#endif
-#ifdef GGML_USE_VULKAN
-    has_vulkan = true;
-#endif
-
     std::string backend_desc = "llama.cpp (CPU)";
 
     if (g_last_accel_state) {
-        if (g_last_backend_name == "OpenCL" && has_opencl) {
-            backend_desc = "llama.cpp (OpenCL GPU)";
-        } else if (g_last_backend_name == "HTP" && has_htp) {
-            backend_desc = "llama.cpp (Hexagon HTP NPU)";
-        } else if (g_last_backend_name == "Vulkan" && has_vulkan) {
+        if (g_last_backend_name == "Vulkan") {
             backend_desc = "llama.cpp (Vulkan GPU)";
+        } else if (g_last_backend_name == "OpenCL") {
+            backend_desc = "llama.cpp (OpenCL GPU)";
+        } else if (g_last_backend_name == "HTP") {
+            backend_desc = "llama.cpp (Hexagon HTP NPU)";
         } else {
-            // Fallback description if the requested hint isn't actually compiled in
-            if (has_opencl) backend_desc = "llama.cpp (OpenCL GPU Fallback)";
-            else if (has_vulkan) backend_desc = "llama.cpp (Vulkan GPU Fallback)";
-            else backend_desc = "llama.cpp (CPU - No Accelerator Compiled)";
+            backend_desc = "llama.cpp (" + g_last_backend_name + ")";
         }
     }
 

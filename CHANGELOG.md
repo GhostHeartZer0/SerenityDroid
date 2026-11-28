@@ -14,7 +14,16 @@ Clear TODO list
 Resolve multimodal and MTP
 Fully fix the thought channel
 
-## Version 0.7.2 - 2026-08-TBD
+## Version 0.7.2 - 2026-08-02
+- **Unblocked & Always-Editable Prompt Box**:
+  - Prompt text field (`OutlinedTextField`) and attachment button in [SerenityHomeScreen.kt](file:///S:/AndroidStudioProjects/SerenityDroid/app/src/main/java/com/example/serenitydroid/ui/SerenityHomeScreen.kt) remain active and enterable at all times (never grayed out or blocked).
+  - Users can compose, edit, or paste new messages while models are loading or during active generation.
+  - Sending a new prompt automatically stops any in-flight response generation and auto-loads the active model if not already initialized.
+- **Streaming State & Response Completion Fix**:
+  - Fixed LiteRT-LM stream collector in [InferenceManager.kt](file:///S:/AndroidStudioProjects/SerenityDroid/app/src/main/java/com/example/serenitydroid/engine/InferenceManager.kt) to calculate and emit text deltas instead of emitting full accumulated strings per token.
+  - Resolved string duplication and UI recomposition lag that left the progress bar stuck in `isGenerating` state after completing responses.
+  - Added `STOP_TAG_REGEX` evaluation and coroutine yielding (`ensureActive()`, `yield()`) to LiteRT-LM token collection to enable immediate response stream termination and clean cancellation.
+  - Guaranteed `_uiState.update { it.copy(isGenerating = false) }` runs safely in `onCompletion` under all execution outcomes in [ChatViewModel.kt](file:///S:/AndroidStudioProjects/SerenityDroid/app/src/main/java/com/example/serenitydroid/ChatViewModel.kt).
 - Fix GPU use crash
 
 ## Version 0.7.1 - 2026-08-02

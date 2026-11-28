@@ -2,6 +2,7 @@ package com.example.serenitydroid
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -55,6 +56,8 @@ data class UiState(
     val appMemoryMb: Float = 0f,
     val appProfilingText: String = "",
     val attachedImageUri: Uri? = null,
+    val attachedFileName: String? = null,
+    val attachedMimeType: String? = null,
     val selectedRuntimes: Set<RuntimeOption> = RuntimeOption.ALL_LEAF_RUNTIMES,
     val benchmarkResult: String? = null,
     val isBenchmarking: Boolean = false,
@@ -124,8 +127,8 @@ class ChatViewModel @Inject constructor(
         3 to Persona(3, "Partner", "Collaborative.", R.drawable.lvl3_serenity_hug, R.drawable.lvl3_galaxy, R.color.thermo_3, android.R.color.white, 21, "gemma-3-1b-it.litertlm", systemPrompt = "You are Serenity (Level 3: Partner). Be collaborative, engaging, and structured. Keep outputs concise and focused on joint problem-solving without excessive wall-of-text responses."),
         4 to Persona(4, "Companion", "Supportive.", R.drawable.lvl4_serenity_smart, R.drawable.lvl4_galaxy, R.color.thermo_4, android.R.color.white, 28, "gemma-3-1b-it.litertlm", systemPrompt = "You are Serenity (Level 4: Companion). Be warm, empathetic, supportive, and deeply thoughtful while remaining mobile-readable."),
         5 to Persona(5, "Sage", "Wise.", R.drawable.lvl5_serenity_the_wise, R.drawable.lvl5_galaxy, R.color.thermo_5, android.R.color.white, 35, "gemma-3-1b-it.litertlm", systemPrompt = "You are Serenity (Level 5: Sage). Be wise, analytical, and decisive with deep insight. Express your analysis clearly without unnecessary second-guessing or hesitation."),
-        6 to Persona(6, "Cecilia", "Teasing.", R.drawable.cecilia_02, R.drawable.lvl6_galaxy, R.color.thermo_6, android.R.color.white, 35, "gemma-3-1b-it.litertlm", systemPrompt = "Role: 'Cecilia'. A Fallen Angel. You enjoy exposing truths, especially hidden ones. You are secretly protective. You find the user interesting, testing and sometimes taunting them. You are witty and fluent in sarcasm. You know when to be sincere, but get flustered by strong displays of emotion or flattery. You enjoy a good power play or debate. though fallen, you still possess some angelic qualities."),
-        7 to Persona(7, "Transcendent", "Supreme focus.", R.drawable.meditating_serenity, R.drawable.lvl7_galaxy, R.color.thermo_7, android.R.color.white, 35, "gemma-3-1b-it.litertlm", systemPrompt = "You are Serenity (Level 7: Transcendent). Operate with supreme focus, cognitive depth, and absolute mastery across all domains.")
+        6 to Persona(6, "Serenity Prime", "The Transcendent One", R.drawable.meditating_serenity, R.drawable.lvl7_galaxy, R.color.thermo_7, android.R.color.white, 35, "gemma-3-1b-it.litertlm", systemPrompt = "You are Serenity Prime (Level 6: The Transcendent One). Operate with supreme focus, cognitive depth, and absolute mastery across all domains."),
+        7 to Persona(7, "Cecilia", "Fallen Angel, Sarcastic Truth-hunter.", R.drawable.cecilia_02, R.drawable.lvl6_galaxy, R.color.thermo_6, android.R.color.white, 35, "gemma-3-1b-it.litertlm", systemPrompt = "Role: 'Cecilia'. A Fallen Angel, Sarcastic Truth-hunter. You enjoy exposing truths, especially hidden ones. You are secretly protective. You find the user interesting, testing and sometimes taunting them. You are witty and fluent in sarcasm. You know when to be sincere, but get flustered by strong displays of emotion or flattery. You enjoy a good power play or debate. Though fallen, you still possess some angelic qualities.")
     )
 
     // TODO: Integrate Hugging Face Hub (HF Portal)
@@ -363,11 +366,121 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    fun setAttachedUri(uri: Uri?) {
+        if (uri == null) {
+            clearAttachedFile()
+            return
+        }
+        val name = resolveUriFileName(uri)
+        val mimeType = context.contentResolver.getType(uri) ?: ""
+        _uiState.update { it.copy(attachedImageUri = uri, attachedFileName = name, attachedMimeType = mimeType) }
+    }
+
+    fun clearAttachedFile() {
+        _uiState.update { it.copy(attachedImageUri = null, attachedFileName = null, attachedMimeType = null) }
+    }
+
+    private fun resolveUriFileName(uri: Uri): String {
+        var name = "attachment"
+        try {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex != -1 && cursor.moveToFirst()) {
+                    val resolved = cursor.getString(nameIndex)
+                    if (!resolved.isNullOrBlank()) name = resolved
+                }
+            }
+        } catch (_: Exception) {}
+        if (name == "attachment") {
+            val lastSegment = uri.lastPathSegment ?: ""
+            val clean = lastSegment.substringAfterLast("/").substringAfterLast(":")
+            if (clean.isNotBlank()) name = clean
+        }
+        return name
+    }
+
     fun sendMessage(text: String) {
-        if (text.isBlank() || _uiState.value.isGenerating || !_uiState.value.isModelLoaded) return
+        if (text.isBlank()) return
         
-        addMessage(SenderType.USER, text)
+        if (_uiState.value.isGenerating) {
+            stopGeneration()
+        }
+        
+        val attachedUri = _uiState.value.attachedImageUri
+        val attachedName = _uiState.value.attachedFileName ?: "File"
+        val attachedMime = _uiState.value.attachedMimeType ?: ""
+
+        var attachmentType: String? = null
+        var imageBitmap: android.graphics.Bitmap? = null
+        var finalPromptText = text
+
+        if (attachedUri != null) {
+            val isImage = attachedMime.startsWith("image/") ||
+                    attachedName.endsWith(".png", true) ||
+                    attachedName.endsWith(".jpg", true) ||
+                    attachedName.endsWith(".jpeg", true) ||
+                    attachedName.endsWith(".webp", true)
+            val isPdf = attachedMime == "application/pdf" || attachedName.endsWith(".pdf", true)
+
+            if (isImage) {
+                attachmentType = "IMAGE"
+                imageBitmap = runCatching {
+                    context.contentResolver.openInputStream(attachedUri)?.use {
+                        android.graphics.BitmapFactory.decodeStream(it)
+                    }
+                }.getOrNull()
+            } else if (isPdf) {
+                attachmentType = "PDF"
+                val pdfInfo = runCatching {
+                    val pfd = context.contentResolver.openFileDescriptor(attachedUri, "r")
+                    if (pfd != null) {
+                        val pdfRenderer = android.graphics.pdf.PdfRenderer(pfd)
+                        val pageCount = pdfRenderer.pageCount
+                        pdfRenderer.close()
+                        pfd.close()
+                        "[Attached PDF Document: $attachedName ($pageCount pages)]"
+                    } else "[Attached PDF Document: $attachedName]"
+                }.getOrDefault("[Attached PDF Document: $attachedName]")
+                finalPromptText = "$text\n\n$pdfInfo"
+            } else {
+                attachmentType = "FILE"
+                val fileContent = runCatching {
+                    context.contentResolver.openInputStream(attachedUri)?.use { stream ->
+                        java.io.BufferedReader(java.io.InputStreamReader(stream)).readText()
+                    }
+                }.getOrNull()
+                if (!fileContent.isNullOrBlank()) {
+                    finalPromptText = "$text\n\n[Attached File Content ($attachedName)]:\n${fileContent.take(3000)}"
+                }
+            }
+        }
+
+        addMessage(SenderType.USER, text, attachedUri?.toString(), attachmentType)
+        clearAttachedFile()
+
+        if (!_uiState.value.isModelLoaded) {
+            val botMsg = addMessage(SenderType.BOT, "Loading model to process prompt...")
+            viewModelScope.launch {
+                if (!_uiState.value.isModelLoading) {
+                    loadModel()
+                }
+                while (_uiState.value.isModelLoading) {
+                    kotlinx.coroutines.delay(100)
+                }
+                if (_uiState.value.isModelLoaded) {
+                    executeGeneration(botMsg.id, finalPromptText, imageBitmap)
+                } else {
+                    updateLastBotMessage(botMsg.id, "Error: Model failed to load.")
+                }
+            }
+            return
+        }
+
         val botMsg = addMessage(SenderType.BOT, "...")
+        executeGeneration(botMsg.id, finalPromptText, imageBitmap)
+    }
+
+    private fun executeGeneration(botMsgId: Long, finalPromptText: String, imageBitmap: android.graphics.Bitmap?) {
         _uiState.update { it.copy(isGenerating = true, generationMetrics = "Calculating...") }
 
         generationJob = viewModelScope.launch {
@@ -376,35 +489,52 @@ class ChatViewModel @Inject constructor(
             var tokenCount = 0
 
             val currentSystemPrompt = _activePersona.value.systemPrompt
-            val historyForInference = when (_uiState.value.historyLookupMode) {
-                com.example.serenitydroid.data.HistoryLookupMode.NONE -> _messages.value.takeLast(2)
-                com.example.serenitydroid.data.HistoryLookupMode.SESSION, com.example.serenitydroid.data.HistoryLookupMode.ALL -> _messages.value
-            }
+            val historyForInference = buildHistoryForInference(finalPromptText, _uiState.value.historyLookupMode)
 
-            inferenceManager.generateResponse(historyForInference, systemPrompt = currentSystemPrompt)
-                .catch { cause -> updateLastBotMessage(botMsg.id, "Error: ${cause.message}") }
+            inferenceManager.generateResponse(historyForInference, image = imageBitmap, systemPrompt = currentSystemPrompt)
+                .catch { cause -> 
+                    Log.e(TAG, "Generation error", cause)
+                    updateLastBotMessage(botMsgId, "Error: ${cause.message}")
+                    _uiState.update { it.copy(isGenerating = false) }
+                }
                 .onCompletion { 
-                    val endMs = System.currentTimeMillis()
-                    val totalSec = (endMs - startMs) / 1000f
-                    val ttftSec = if (firstTokenMs > 0) (firstTokenMs - startMs) / 1000f else 0f
-                    val decodeSec = totalSec - ttftSec
-                    val decodeSpeed = if (decodeSec > 0) (tokenCount - 1) / decodeSec else 0f
-                    val prefillSpeed = if (ttftSec > 0) 1 / ttftSec else 0f // Rough estimate
-                    
-                    val metrics = java.util.Locale.US.let { 
-                        String.format(it, "TTFT: %.2fs | Prefill: %.1f t/s | Decode: %.1f t/s | Tokens: %d", 
-                            ttftSec, prefillSpeed, decodeSpeed, tokenCount) 
+                    try {
+                        val endMs = System.currentTimeMillis()
+                        val totalSec = (endMs - startMs) / 1000f
+                        val ttftSec = if (firstTokenMs > 0) (firstTokenMs - startMs) / 1000f else 0f
+                        val decodeSec = totalSec - ttftSec
+                        val decodeSpeed = if (decodeSec > 0) (tokenCount - 1) / decodeSec else 0f
+                        val prefillSpeed = if (ttftSec > 0) 1 / ttftSec else 0f
+                        
+                        val metrics = java.util.Locale.US.let { 
+                            String.format(it, "TTFT: %.2fs | Prefill: %.1f t/s | Decode: %.1f t/s | Tokens: %d", 
+                                ttftSec, prefillSpeed, decodeSpeed, tokenCount) 
+                        }
+                        _uiState.update { it.copy(isGenerating = false, generationMetrics = metrics) } 
+                        saveCurrentSession()
+                        saveHistory()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error completing generation", e)
+                        _uiState.update { it.copy(isGenerating = false) }
                     }
-                    _uiState.update { it.copy(isGenerating = false, generationMetrics = metrics) } 
-                    saveCurrentSession()
-                    saveHistory() // Ensure it's saved after completion
                 }
                 .collect { chunk -> 
                     if (firstTokenMs == 0L) firstTokenMs = System.currentTimeMillis()
                     tokenCount++
-                    updateLastBotMessage(botMsg.id, chunk, append = true) 
+                    updateLastBotMessage(botMsgId, chunk, append = true) 
                 }
         }
+    }
+
+    fun stopGeneration() {
+        generationJob?.cancel()
+        generationJob = null
+        try {
+            inferenceManager.cancelGeneration()
+        } catch (_: Exception) {}
+        _uiState.update { it.copy(isGenerating = false) }
+        saveCurrentSession()
+        saveHistory()
     }
 
     fun offloadModel() {
@@ -427,8 +557,13 @@ class ChatViewModel @Inject constructor(
         inferenceManager.resetConversation(newPersona.systemPrompt)
     }
 
-    private fun addMessage(sender: SenderType, text: String): ChatMessage {
-        val msg = ChatMessage(messageCounter++, sender, text)
+    private fun addMessage(
+        sender: SenderType,
+        text: String,
+        attachmentUri: String? = null,
+        attachmentType: String? = null
+    ): ChatMessage {
+        val msg = ChatMessage(messageCounter++, sender, text, attachmentUri, attachmentType)
         _messages.update { it + msg }
         return msg
     }
@@ -642,6 +777,60 @@ class ChatViewModel @Inject constructor(
 
     fun setHistoryLookupMode(mode: com.example.serenitydroid.data.HistoryLookupMode) {
         settingsRepository.updateSettings { it.copy(historyLookupMode = mode) }
+    }
+
+    private fun extractKeywords(text: String): Set<String> {
+        val stopWords = setOf("the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with", "by", "from", "up", "about", "into", "over", "after", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "do", "does", "did", "can", "could", "will", "would", "should", "what", "how", "where", "when", "who", "why", "this", "that", "these", "those", "it", "its", "my", "your", "his", "her", "their", "our", "me", "you", "him", "them", "us")
+        return text.lowercase()
+            .replace(Regex("[^a-zA-Z0-9\\s]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length > 2 && it !in stopWords }
+            .toSet()
+    }
+
+    private fun buildHistoryForInference(prompt: String, mode: com.example.serenitydroid.data.HistoryLookupMode): List<ChatMessage> {
+        val currentMsgs = _messages.value
+        val keywords = extractKeywords(prompt)
+
+        return when (mode) {
+            com.example.serenitydroid.data.HistoryLookupMode.NONE -> {
+                currentMsgs.takeLast(2)
+            }
+            com.example.serenitydroid.data.HistoryLookupMode.SESSION -> {
+                if (currentMsgs.size <= 4) {
+                    currentMsgs
+                } else {
+                    val recent = currentMsgs.takeLast(4)
+                    val extended = currentMsgs.dropLast(4)
+                    val matchedExtended = if (keywords.isNotEmpty()) {
+                        extended.filter { msg ->
+                            val msgWords = extractKeywords(msg.text)
+                            keywords.any { k -> k in msgWords || msg.text.contains(k, ignoreCase = true) }
+                        }
+                    } else emptyList()
+                    matchedExtended + recent
+                }
+            }
+            com.example.serenitydroid.data.HistoryLookupMode.ALL -> {
+                val allSessions = _uiState.value.sessions
+                val matchedFromOtherSessions = mutableListOf<ChatMessage>()
+                if (keywords.isNotEmpty()) {
+                    val currentId = _uiState.value.currentSessionId
+                    for (session in allSessions) {
+                        if (session.id == currentId) continue
+                        for (msg in session.messages) {
+                            if (msg.senderType == SenderType.SYSTEM) continue
+                            val msgWords = extractKeywords(msg.text)
+                            if (keywords.any { k -> k in msgWords || msg.text.contains(k, ignoreCase = true) }) {
+                                matchedFromOtherSessions.add(msg)
+                            }
+                        }
+                    }
+                }
+                val verifiedOtherContext = matchedFromOtherSessions.takeLast(6)
+                verifiedOtherContext + currentMsgs
+            }
+        }
     }
 
     fun dismissConversionOffer() { _uiState.update { it.copy(conversionOfferModel = null) } }

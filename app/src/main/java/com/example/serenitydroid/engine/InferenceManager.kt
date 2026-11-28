@@ -22,7 +22,9 @@ import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.android.play.core.splitinstall.SplitInstallManagerFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -107,7 +109,7 @@ class InferenceManager(
         const val LOGCAT_RECOMMENDED_FILTER = "adb logcat -s InferenceManager:V GenieXSdk:V LlamaNative:V *:S"
 
         private val CONTROL_TAG_REGEX = Regex(
-            "(?i)</?(?:start_of_turn|end_of_turn|user_turn|model_turn|system_turn|bos|eos|eot_id|eom_id|start_header_id|end_header_id|im_start|im_end|pause|tool|tool_response|turn)(?:\\s*|:)?(?:user|model|system|assistant|tool)?/?>?|</s>|<s>",
+            "(?i)</?(?:start_of_turn|end_of_turn|user_turn|model_turn|system_turn|bos|eos|eot_id|eom_id|start_header_id|end_header_id|im_start|im_end|pause|tool|tool_response|turn)(?:\\s*|:)?(?:user|model|system|assistant|tool)?/?>?|</s>|<s>|<\\|im_start\\|>|<\\|im_end\\|>",
             RegexOption.IGNORE_CASE
         )
 
@@ -719,11 +721,42 @@ class InferenceManager(
                 }
             }
             
-            // LiteRT-LM handles templates internally via Conversation history.
-            // Do NOT prepend manual tags here, as it causes "prefix mismatch" errors.
+            var lastCleanLength = 0
+            var finalRawText = ""
+            var stopTriggered = false
             activeConversation.sendMessageAsync(prompt).collect { message ->
-                val text = stripControlTags(message.toString()).trim()
-                if (text.isNotEmpty()) emit(text)
+                if (stopTriggered) return@collect
+                finalRawText = message.toString()
+                
+                val stopMatch = STOP_TAG_REGEX.find(finalRawText)
+                if (stopMatch != null) {
+                    val textBeforeStop = finalRawText.substring(0, stopMatch.range.first)
+                    val cleanBefore = stripControlTags(textBeforeStop)
+                    val safeBefore = cleanBefore.replace(TRAILING_PARTIAL_TAG_REGEX, "")
+                    if (safeBefore.length > lastCleanLength) {
+                        emit(safeBefore.substring(lastCleanLength))
+                        lastCleanLength = safeBefore.length
+                    }
+                    stopTriggered = true
+                    return@collect
+                }
+
+                val cleanFull = stripControlTags(finalRawText)
+                val safeFull = cleanFull.replace(TRAILING_PARTIAL_TAG_REGEX, "")
+                if (safeFull.length > lastCleanLength) {
+                    val delta = safeFull.substring(lastCleanLength)
+                    lastCleanLength = safeFull.length
+                    emit(delta)
+                }
+                currentCoroutineContext().ensureActive()
+                kotlinx.coroutines.yield()
+            }
+            if (!stopTriggered) {
+                val finalClean = stripControlTags(finalRawText).trimEnd()
+                if (finalClean.length > lastCleanLength) {
+                    val remaining = finalClean.substring(lastCleanLength)
+                    if (remaining.isNotEmpty()) emit(remaining)
+                }
             }
         } else if (activeEngineType == EngineType.GENIE_X) {
             llmWrapper?.let { wrapper ->
@@ -836,8 +869,8 @@ class InferenceManager(
                     lastCleanLength = safeFull.length
                 }
                 
+                currentCoroutineContext().ensureActive()
                 kotlinx.coroutines.yield()
-                delay(5)
             }
 
             val finalClean = stripControlTags(fullResponseRaw.toString()).replace(TRAILING_PARTIAL_TAG_REGEX, "").trimEnd()
@@ -849,6 +882,12 @@ class InferenceManager(
     }.flowOn(Dispatchers.IO)
 
     fun stripControlTags(text: String): String = Companion.stripControlTags(text)
+
+    fun cancelGeneration() {
+        try {
+            LlamaAndroid.cancelGeneration()
+        } catch (_: Exception) {}
+    }
 
     fun resetConversation(systemPrompt: String? = currentSystemPrompt) {
         currentSystemPrompt = systemPrompt

@@ -34,8 +34,7 @@ android {
                     "-DGGML_VULKAN=OFF",
                     "-DGGML_HEXAGON=OFF",
                     "-DHEXAGON_SDK_ROOT=${System.getenv("HEXAGON_SDK_ROOT") ?: "C:/Qualcomm/AIStack/QAIRT/2.31.0.250130"}",
-                    "-DGGML_OPENMP=ON",
-                    "-DPython3_EXECUTABLE=C:/Users/ccrg6/AppData/Local/Microsoft/WindowsApps/python.exe"
+                    "-DGGML_OPENMP=ON"
                 )
             }
         }
@@ -108,8 +107,8 @@ android {
         description = "Consolidates all native libraries (QAIRT SDK + LiteRT AARs) into the build folder with proper ARM64 filtering."
         
         // Source paths
-        val toolsDir = File("C:/Users/ccrg6/Desktop/Desktop/Tools")
-        val qnnSDKLocalPath = "C:\\Qualcomm\\AIStack\\QAIRT\\2.31.0.250130"
+        val toolsDir = File(System.getenv("TOOLS_DIR") ?: "C:/Users/ccrg6/Desktop/Desktop/Tools")
+        val qnnSDKLocalPath = File(System.getenv("HEXAGON_SDK_ROOT") ?: "C:\\Qualcomm\\AIStack\\QAIRT\\2.31.0.250130")
         val jitV79LibsPath = File(toolsDir, "litert_npu_runtime_libraries_jit/qualcomm_runtime_v79/src/main/jni/arm64-v8a")
         val jitV81LibsPath = File(toolsDir, "litert_npu_runtime_libraries_jit/qualcomm_runtime_v81/src/main/jni/arm64-v8a")
         val arm64Dir = libsDir.get().dir("arm64-v8a").asFile
@@ -151,55 +150,67 @@ android {
             }
 
             // 3. Copy from Qualcomm QAIRT SDK (Standard Stubs & HTP binaries)
-            copy {
-                duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-                from(qnnSDKLocalPath) {
-                    include("**/lib/aarch64-android/libQnnHtp.so")
-                    include("**/lib/aarch64-android/libQnnHtpPrepare.so")
-                    include("**/lib/aarch64-android/libQnnSystem.so")
-                    include("**/lib/aarch64-android/libQnnSaver.so")
-                    include("**/lib/aarch64-android/libQnnTFLiteDelegate.so")
-                    include("**/lib/aarch64-android/libomp.so")
-                    
-                    // V79 Support (Snapdragon 8 Gen 3)
-                    include("**/lib/hexagon-v79/unsigned/libQnnHtpV79Skel.so")
-                    include("**/lib/aarch64-android/libQnnHtpV79Stub.so")
-                    
-                    // V81 Support (Snapdragon 8 Elite / SM8750)
-                    include("**/lib/hexagon-v81/unsigned/libQnnHtpV81Skel.so")
-                    include("**/lib/aarch64-android/libQnnHtpV81Stub.so")
-                    
-                    eachFile { path = name }
-
+            if (qnnSDKLocalPath.exists()) {
+                copy {
+                    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+                    from(qnnSDKLocalPath) {
+                        include("**/lib/aarch64-android/libQnnHtp.so")
+                        include("**/lib/aarch64-android/libQnnHtpPrepare.so")
+                        include("**/lib/aarch64-android/libQnnSystem.so")
+                        include("**/lib/aarch64-android/libQnnSaver.so")
+                        include("**/lib/aarch64-android/libQnnTFLiteDelegate.so")
+                        include("**/lib/aarch64-android/libomp.so")
+                        
+                        // V79 Support (Snapdragon 8 Gen 3)
+                        include("**/lib/hexagon-v79/unsigned/libQnnHtpV79Skel.so")
+                        include("**/lib/aarch64-android/libQnnHtpV79Stub.so")
+                        
+                        // V81 Support (Snapdragon 8 Elite / SM8750)
+                        include("**/lib/hexagon-v81/unsigned/libQnnHtpV81Skel.so")
+                        include("**/lib/aarch64-android/libQnnHtpV81Stub.so")
+                        
+                        eachFile { path = name }
+                    }
+                    into(arm64Dir)
+                    includeEmptyDirs = false
                 }
-                into(arm64Dir)
-                includeEmptyDirs = false
+            } else {
+                println("[PrepareNative] QAIRT SDK path not found: ${qnnSDKLocalPath.absolutePath}, skipping QAIRT copy.")
             }
 
             // 4. Copy and Rename LiteRT JIT Libraries (Prefer V81 if available, otherwise V79)
-            val selectedJitPath = if (jitV81LibsPath.exists()) {
-                println("[PrepareNative] Using V81 JIT Dispatcher (Snapdragon 8 Elite)")
-                jitV81LibsPath
-            } else {
-                println("[PrepareNative] Falling back to V79 JIT Dispatcher")
-                jitV79LibsPath
+            val selectedJitPath = when {
+                jitV81LibsPath.exists() -> {
+                    println("[PrepareNative] Using V81 JIT Dispatcher (Snapdragon 8 Elite)")
+                    jitV81LibsPath
+                }
+                jitV79LibsPath.exists() -> {
+                    println("[PrepareNative] Falling back to V79 JIT Dispatcher")
+                    jitV79LibsPath
+                }
+                else -> {
+                    println("[PrepareNative] No Qualcomm JIT libs found, skipping.")
+                    null
+                }
             }
 
-            copy {
-                duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-                from(selectedJitPath) {
-                    include("libLiteRtDispatch_Qualcomm.so")
-                    include("libLiteRtCompilerPlugin_Qualcomm.so")
-                    
-                    rename { fileName ->
-                        when (fileName) {
-                            "libLiteRtDispatch_Qualcomm.so" -> "liblitert_dispatch.so"
-                            "libLiteRtCompilerPlugin_Qualcomm.so" -> "liblitert_npu_compiler.so"
-                            else -> fileName
+            if (selectedJitPath != null) {
+                copy {
+                    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+                    from(selectedJitPath) {
+                        include("libLiteRtDispatch_Qualcomm.so")
+                        include("libLiteRtCompilerPlugin_Qualcomm.so")
+                        
+                        rename { fileName ->
+                            when (fileName) {
+                                "libLiteRtDispatch_Qualcomm.so" -> "liblitert_dispatch.so"
+                                "libLiteRtCompilerPlugin_Qualcomm.so" -> "liblitert_npu_compiler.so"
+                                else -> fileName
+                            }
                         }
                     }
+                    into(arm64Dir)
                 }
-                into(arm64Dir)
             }
 
             println("[PrepareNative] Sync complete. ARM64 directory: ${arm64Dir.absolutePath}")

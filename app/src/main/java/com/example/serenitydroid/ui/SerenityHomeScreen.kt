@@ -1,13 +1,9 @@
 package com.example.serenitydroid.ui
 
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandIn
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +16,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,18 +29,22 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -49,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -59,6 +63,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -68,30 +75,35 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.serenitydroid.ChatViewModel
+import com.example.serenitydroid.engine.DeviceBackendMode
 import com.example.serenitydroid.model.ChatMessage
-import com.example.serenitydroid.model.Persona
 import com.example.serenitydroid.model.SenderType
 import com.example.serenitydroid.ui.theme.SerenityAccent
 import com.example.serenitydroid.ui.theme.SerenityBackground
@@ -99,6 +111,7 @@ import com.example.serenitydroid.ui.theme.SerenityError
 import com.example.serenitydroid.ui.theme.SerenityInference
 import com.example.serenitydroid.ui.theme.SerenitySurface
 import com.example.serenitydroid.ui.theme.SerenityTextDim
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,192 +119,327 @@ fun SerenityHomeScreen(
     viewModel: ChatViewModel,
     onOpenSettings: () -> Unit,
     onOpenParameters: () -> Unit = {},
-    onOpenDocs: () -> Unit = {}
+    onOpenDocs: () -> Unit = {},
+    onAttachFile: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val activePersona by viewModel.activePersona.collectAsState()
     var userInput by remember { mutableStateOf("") }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showQuickCoreSheet by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(messages.size) {
+    val lastMsgLength = remember(messages.lastOrNull()?.text?.length) {
+        messages.lastOrNull()?.text?.length ?: 0
+    }
+
+    LaunchedEffect(messages.size, lastMsgLength) {
         if (uiState.isStickyBottomScroll && messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
         }
     }
 
-    Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Text("SERENITY AI CORE", style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = SerenityAccent))
-                },
-                navigationIcon = {
-                    IconButton(onClick = { showInfoDialog = true }) {
-                        Icon(Icons.Default.Info, contentDescription = "System Info", tint = SerenityAccent)
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { viewModel.clearCurrentSession() }) {
-                        Icon(Icons.Default.DeleteSweep, contentDescription = "Clear Session", tint = SerenityError)
-                    }
-                    IconButton(onClick = onOpenParameters) {
-                        Icon(Icons.Default.Build, contentDescription = "Parameters", tint = SerenityInference)
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = SerenityAccent)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = SerenityBackground)
-            )
-        },
-        containerColor = SerenityBackground
-    ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            ActiveModelSelector(viewModel, uiState)
-
-            PersonaHeader(
-                persona = activePersona,
-                modelStatus = uiState.modelStatusText,
-                isModelLoaded = uiState.isModelLoaded
-            )
-
-            // Manual Load/Unload Control
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = SerenitySurface,
+                modifier = Modifier.width(320.dp)
             ) {
-                if (!uiState.isModelLoaded) {
+                Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "SESSION HISTORY",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = SerenityAccent
+                            )
+                        )
+                        IconButton(onClick = { scope.launch { drawerState.close() } }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = SerenityTextDim)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     Button(
-                        onClick = { viewModel.loadModel() },
-                        modifier = Modifier.weight(1f),
-                        enabled = !uiState.isModelLoading,
+                        onClick = {
+                            viewModel.createNewSession()
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = SerenityAccent)
                     ) {
-                        Text(if (uiState.isModelLoading) "INITIALIZING..." else "LOAD CORE", color = SerenityBackground, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Add, contentDescription = null, tint = SerenityBackground)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("NEW CHAT", color = SerenityBackground, fontWeight = FontWeight.Bold)
                     }
-                } else {
-                    Button(
-                        onClick = { viewModel.offloadModel() },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = SerenityError)
-                    ) {
-                        Text("UNLOAD CORE", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
 
-            if (uiState.isModelLoading || uiState.isGenerating) {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    color = if (uiState.isGenerating) SerenityInference else SerenityAccent,
-                    trackColor = SerenitySurface
-                )
-            }
+                    Spacer(modifier = Modifier.height(12.dp))
 
-            Box(modifier = Modifier.weight(1f)) {
-                if (uiState.enablePersonaBackground && activePersona.imageResId != 0) {
-                    Image(
-                        painter = painterResource(id = activePersona.imageResId),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = 0.12f },
-                        contentScale = ContentScale.Fit
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Filter sessions...", color = SerenityTextDim, fontSize = 12.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SerenityAccent,
+                            unfocusedBorderColor = SerenityBackground,
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        singleLine = true
                     )
-                }
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(messages) { message ->
-                        ChatMessageItem(message, uiState.chatTextSize, uiState.showThinkingProcess)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = SerenityBackground)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val filteredSessions = remember(uiState.sessions, searchQuery) {
+                        if (searchQuery.isBlank()) uiState.sessions
+                        else uiState.sessions.filter { it.title.contains(searchQuery, ignoreCase = true) }
+                    }
+
+                    if (filteredSessions.isEmpty()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("No sessions found", color = SerenityTextDim, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredSessions) { session ->
+                                val isSelected = session.id == uiState.currentSessionId
+                                val formattedDate = remember(session.timestamp) {
+                                    java.text.SimpleDateFormat("MMM dd, HH:mm", java.util.Locale.US).format(java.util.Date(session.timestamp))
+                                }
+
+                                Card(
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = if (isSelected) SerenityAccent.copy(alpha = 0.15f) else SerenityBackground
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            viewModel.loadSession(session.id)
+                                            scope.launch { drawerState.close() }
+                                        },
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp).fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                session.title,
+                                                color = if (isSelected) SerenityAccent else Color.White,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                "$formattedDate • ${session.messages.size} msgs",
+                                                color = SerenityTextDim,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.deleteSession(session.id) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Delete Session",
+                                                tint = SerenityError,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(color = SerenityBackground)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    TextButton(
+                        onClick = { viewModel.clearAllSessions() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("CLEAR ALL HISTORY", color = SerenityError, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                
-                // Slim Session History Overlay originating from bottom-right button
-                this@Column.AnimatedVisibility(
-                    visible = uiState.showHistoryOverlay,
-                    enter = fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.2f, transformOrigin = TransformOrigin(0.95f, 0.95f)) + expandIn(expandFrom = Alignment.BottomEnd),
-                    exit = fadeOut(animationSpec = tween(180)) + scaleOut(targetScale = 0.2f, transformOrigin = TransformOrigin(0.95f, 0.95f)) + shrinkOut(shrinkTowards = Alignment.BottomEnd),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(bottom = 60.dp, end = 16.dp)
-                ) {
-                    SessionHistoryOverlay(viewModel, uiState)
-                }
-
-                // Floating tools column
-                Column(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Generation Details Toggle
-                    if (uiState.generationMetrics != null) {
-                        if (uiState.showMetrics) {
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = SerenitySurface.copy(alpha = 0.95f)),
-                                modifier = Modifier.widthIn(max = 220.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+            }
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                activePersona.name,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SerenityAccent
+                                )
+                            )
+                            Surface(
+                                color = if (uiState.isModelLoaded) SerenityAccent.copy(alpha = 0.2f) else SerenitySurface,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.clickable { showQuickCoreSheet = true }
                             ) {
                                 Text(
-                                    uiState.generationMetrics!!,
-                                    modifier = Modifier.padding(10.dp),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, color = SerenityAccent, fontSize = 10.sp)
+                                    text = uiState.modelStatusText,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (uiState.isModelLoaded) SerenityAccent else SerenityInference,
+                                        fontSize = 10.sp
+                                    )
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = { viewModel.toggleMetrics() },
-                            modifier = Modifier.background(SerenitySurface, CircleShape).size(36.dp)
-                        ) {
-                            Icon(Icons.Default.Speed, contentDescription = "Metrics", tint = SerenityInference, modifier = Modifier.size(18.dp))
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Default.Menu, contentDescription = "History Drawer", tint = SerenityAccent)
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showQuickCoreSheet = true }) {
+                            Icon(Icons.Default.Memory, contentDescription = "Quick Core", tint = SerenityInference)
+                        }
+                        IconButton(onClick = onOpenParameters) {
+                            Icon(Icons.Default.Build, contentDescription = "Parameters", tint = SerenityInference)
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Default.Settings, contentDescription = "Settings", tint = SerenityAccent)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SerenityBackground)
+                )
+            },
+            containerColor = SerenityBackground
+        ) { padding ->
+            Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                if (uiState.isModelLoading || uiState.isGenerating) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = if (uiState.isGenerating) SerenityInference else SerenityAccent,
+                        trackColor = SerenitySurface
+                    )
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    if (uiState.enablePersonaBackground && activePersona.imageResId != 0) {
+                        Image(
+                            painter = painterResource(id = activePersona.imageResId),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = 0.12f },
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(messages) { message ->
+                            ChatMessageItem(message, uiState.chatTextSize, uiState.showThinkingProcess)
                         }
                     }
 
-                    // Floating History Overlay Toggle Button
-                    IconButton(
-                        onClick = { viewModel.toggleHistoryOverlay() },
-                        modifier = Modifier.background(if (uiState.showHistoryOverlay) SerenityAccent else SerenitySurface, CircleShape).size(36.dp)
+                    // Floating tools column
+                    Column(
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            Icons.Default.History,
-                            contentDescription = "Session History Overlay",
-                            tint = if (uiState.showHistoryOverlay) SerenityBackground else SerenityTextDim,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (uiState.generationMetrics != null) {
+                            if (uiState.showMetrics) {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = SerenitySurface.copy(alpha = 0.95f)),
+                                    modifier = Modifier.widthIn(max = 240.dp),
+                                    shape = RoundedCornerShape(8.dp),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+                                ) {
+                                    Text(
+                                        uiState.generationMetrics!!,
+                                        modifier = Modifier.padding(10.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            color = SerenityAccent,
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { viewModel.toggleMetrics() },
+                                modifier = Modifier.background(SerenitySurface, CircleShape).size(36.dp)
+                            ) {
+                                Icon(Icons.Default.Speed, contentDescription = "Metrics", tint = SerenityInference, modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
-            }
 
-            ChatInputArea(
-                value = userInput,
-                onValueChange = { userInput = it },
-                onSend = {
-                    if (userInput.isNotBlank()) {
+                ChatInputArea(
+                    value = userInput,
+                    onValueChange = { userInput = it },
+                    onSend = {
                         viewModel.sendMessage(userInput)
                         userInput = ""
-                    }
-                },
-                isEnabled = uiState.isModelLoaded && !uiState.isGenerating
-            )
-            
-            SystemControlsRow(
-                selectedLevel = activePersona.level,
-                availableLevels = viewModel.getAvailableLevels(),
-                onApplyLevel = { viewModel.setSelectedLevel(it) }
-            )
+                    },
+                    onStop = { viewModel.stopGeneration() },
+                    onAttachFile = onAttachFile,
+                    attachedFileName = uiState.attachedFileName,
+                    onClearAttachment = { viewModel.clearAttachedFile() },
+                    isEnabled = uiState.isModelLoaded,
+                    isGenerating = uiState.isGenerating
+                )
+
+                SystemControlsRow(
+                    selectedLevel = activePersona.level,
+                    availableLevels = viewModel.getAvailableLevels(),
+                    onApplyLevel = { viewModel.setSelectedLevel(it) }
+                )
+            }
         }
+    }
+
+    if (showQuickCoreSheet) {
+        QuickCoreBottomSheet(
+            viewModel = viewModel,
+            uiState = uiState,
+            onDismiss = { showQuickCoreSheet = false },
+            onOpenInfo = { showInfoDialog = true }
+        )
     }
 
     if (showInfoDialog) {
         AlertDialog(
             onDismissRequest = { showInfoDialog = false },
-            title = { Text("HARDWARE INFO", color = SerenityAccent) },
+            title = { Text("HARDWARE & BACKEND INFO", color = SerenityAccent) },
             text = { Text(viewModel.getSystemMemoryStats(), color = Color.White) },
             confirmButton = { TextButton(onClick = { showInfoDialog = false }) { Text("OK") } },
             containerColor = SerenitySurface
@@ -302,7 +450,7 @@ fun SerenityHomeScreen(
         AlertDialog(
             onDismissRequest = { viewModel.dismissConversionOffer() },
             title = { Text("REGISTER MODEL?", color = SerenityInference) },
-            text = { Text("Model ${uiState.conversionOfferModel?.name} failed to load. Register it properly in the catalog?", color = Color.White) },
+            text = { Text("Model ${uiState.conversionOfferModel?.name} failed to load. Register it in catalog?", color = Color.White) },
             confirmButton = {
                 Button(onClick = { viewModel.dismissConversionOffer(); onOpenSettings() }, colors = ButtonDefaults.buttonColors(containerColor = SerenityAccent)) {
                     Text("OPEN CATALOG", color = SerenityBackground)
@@ -314,22 +462,72 @@ fun SerenityHomeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PersonaHeader(persona: Persona, modelStatus: String, isModelLoaded: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(16.dp).background(SerenitySurface, MaterialTheme.shapes.medium).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+fun QuickCoreBottomSheet(
+    viewModel: ChatViewModel,
+    uiState: com.example.serenitydroid.UiState,
+    onDismiss: () -> Unit,
+    onOpenInfo: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SerenitySurface
     ) {
-        Image(
-            painter = painterResource(id = persona.imageResId),
-            contentDescription = "Avatar",
-            modifier = Modifier.size(48.dp).clip(CircleShape),
-            contentScale = ContentScale.Crop
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column {
-            Text(persona.name, style = MaterialTheme.typography.titleSmall.copy(color = SerenityAccent))
-            Text(modelStatus, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, color = if (isModelLoaded) SerenityAccent else SerenityInference))
+        Column(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(
+                "AI CORE & BACKEND CONTROLS",
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = SerenityAccent)
+            )
+
+            ActiveModelSelector(viewModel, uiState)
+
+            Text("HARDWARE BACKEND", style = MaterialTheme.typography.labelSmall, color = SerenityTextDim)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DeviceBackendMode.values().forEach { mode ->
+                    val isSelected = uiState.backendMode == mode
+                    Button(
+                        onClick = { viewModel.setBackendMode(mode) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(4.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isSelected) SerenityAccent else SerenityBackground
+                        )
+                    ) {
+                        Text(mode.name, fontSize = 11.sp, color = if (isSelected) SerenityBackground else Color.White)
+                    }
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!uiState.isModelLoaded) {
+                    Button(
+                        onClick = { viewModel.loadModel(); onDismiss() },
+                        modifier = Modifier.weight(1f),
+                        enabled = !uiState.isModelLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = SerenityAccent)
+                    ) {
+                        Text(if (uiState.isModelLoading) "INITIALIZING..." else "LOAD CORE", color = SerenityBackground, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = { viewModel.offloadModel(); onDismiss() },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = SerenityError)
+                    ) {
+                        Text("UNLOAD CORE", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+                IconButton(
+                    onClick = { onDismiss(); onOpenInfo() },
+                    modifier = Modifier.background(SerenityBackground, CircleShape).size(40.dp)
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = "Hardware Info", tint = SerenityAccent)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -343,43 +541,101 @@ fun ChatMessageItem(message: ChatMessage, textSize: Float, showThinking: Boolean
         else -> Color.Transparent
     }
     val textColor = if (message.senderType == SenderType.SYSTEM) SerenityAccent else Color.White
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
 
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = alignment) {
         if (message.senderType != SenderType.SYSTEM) {
-            Surface(color = bgColor, shape = MaterialTheme.shapes.medium, modifier = Modifier.widthIn(max = 350.dp)) {
+            Surface(
+                color = bgColor,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier
+                    .widthIn(max = 350.dp)
+                    .clickable {
+                        clipboardManager.setText(AnnotatedString(message.text))
+                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                    }
+            ) {
                 Column(modifier = Modifier.padding(10.dp)) {
+                    if (!message.attachmentUri.isNullOrBlank()) {
+                        val attUri = runCatching { Uri.parse(message.attachmentUri) }.getOrNull()
+                        if (attUri != null) {
+                            if (message.attachmentType == "IMAGE") {
+                                val bitmap = remember(message.attachmentUri) {
+                                    runCatching {
+                                        context.contentResolver.openInputStream(attUri)?.use {
+                                            BitmapFactory.decodeStream(it)
+                                        }
+                                    }.getOrNull()
+                                }
+                                if (bitmap != null) {
+                                    Image(
+                                        bitmap = bitmap.asImageBitmap(),
+                                        contentDescription = "Attachment",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 200.dp)
+                                            .padding(bottom = 6.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 6.dp)
+                                        .background(SerenityBackground.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                        .padding(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AttachFile,
+                                        contentDescription = "Attachment",
+                                        tint = SerenityAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = message.attachmentType ?: "FILE",
+                                        color = SerenityAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     val fullText = message.text
-                    
-                    // Professional Thought Parser supporting both <think> and <thought> tags
+
+                    // Thought tag parsing (<think>, <thought>, <|channel>thought)
                     val (startTag, endTag) = when {
                         fullText.contains("<think>", ignoreCase = true) -> "<think>" to "</think>"
                         fullText.contains("<thought>", ignoreCase = true) -> "<thought>" to "</thought>"
+                        fullText.contains("<|channel>thought", ignoreCase = true) -> "<|channel>thought" to "<channel|>"
                         else -> null to null
                     }
-                    
+
                     val startIndex = if (startTag != null) fullText.indexOf(startTag, ignoreCase = true) else -1
                     val endIndex = if (endTag != null) fullText.indexOf(endTag, ignoreCase = true) else -1
-                    
-                    if (startTag != null && endTag != null && startIndex != -1) {
+
+                    if (startTag != null && startIndex != -1) {
                         val thought: String
                         val answer: String
                         val isThinking: Boolean
-                        
-                        if (endIndex != -1 && endIndex > startIndex) {
-                            // Fully closed block
+
+                        if (endIndex != -1 && endIndex > startIndex && endTag != null) {
                             thought = fullText.substring(startIndex + startTag.length, endIndex).trim()
                             val before = fullText.substring(0, startIndex).trim()
                             val after = fullText.substring(endIndex + endTag.length).trim()
                             answer = if (before.isNotEmpty() && after.isNotEmpty()) "$before\n\n$after" else "$before$after"
                             isThinking = false
                         } else {
-                            // Currently streaming thought
                             thought = fullText.substring(startIndex + startTag.length).trim()
                             answer = fullText.substring(0, startIndex).trim()
                             isThinking = true
                         }
-                        
-                        // Show card if there's real content or we are still thinking, AND setting is enabled
+
                         if (showThinking && (thought.isNotBlank() || isThinking)) {
                             var expanded by remember { mutableStateOf(true) }
                             Card(
@@ -398,7 +654,7 @@ fun ChatMessageItem(message: ChatMessage, textSize: Float, showThinking: Boolean
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            if (isThinking) "Thinking..." else "Thought Process",
+                                            if (isThinking) "Thinking Process..." else "Thought Process",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SerenityTextDim
                                         )
@@ -418,13 +674,12 @@ fun ChatMessageItem(message: ChatMessage, textSize: Float, showThinking: Boolean
                                 }
                             }
                         }
-                        
+
                         if (answer.isNotEmpty()) {
-                            Text(text = answer, color = textColor, style = MaterialTheme.typography.bodyMedium.copy(fontSize = textSize.sp))
+                            FormattedMessageBody(answer, textSize, textColor)
                         }
                     } else {
-                        // No thought tags
-                        Text(text = fullText, color = textColor, style = MaterialTheme.typography.bodyMedium.copy(fontSize = textSize.sp))
+                        FormattedMessageBody(fullText, textSize, textColor)
                     }
                 }
             }
@@ -440,6 +695,172 @@ fun ChatMessageItem(message: ChatMessage, textSize: Float, showThinking: Boolean
     }
 }
 
+@Composable
+fun FormattedMessageBody(text: String, textSize: Float, textColor: Color) {
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+    val parts = remember(text) { text.split("```") }
+
+    if (parts.size > 1) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            parts.forEachIndexed { index, part ->
+                if (index % 2 == 1) {
+                    // Code block segment
+                    val lines = part.trim().lines()
+                    val language = if (lines.firstOrNull()?.contains(" ") == false) lines.first() else ""
+                    val codeContent = if (language.isNotEmpty()) lines.drop(1).joinToString("\n") else part.trim()
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF14141E)),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (language.isNotEmpty()) language.uppercase() else "CODE",
+                                    color = SerenityAccent,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(codeContent))
+                                        Toast.makeText(context, "Code copied", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Code", tint = SerenityAccent, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                            HorizontalDivider(color = SerenityBackground, modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                text = codeContent,
+                                color = Color(0xFFD4D4D4),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = (textSize * 0.9f).sp
+                                )
+                            )
+                        }
+                    }
+                } else if (part.isNotBlank()) {
+                    Text(text = part.trim(), color = textColor, style = MaterialTheme.typography.bodyMedium.copy(fontSize = textSize.sp))
+                }
+            }
+        }
+    } else {
+        Text(text = text, color = textColor, style = MaterialTheme.typography.bodyMedium.copy(fontSize = textSize.sp))
+    }
+}
+
+@Composable
+fun ChatInputArea(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+    onAttachFile: () -> Unit = {},
+    attachedFileName: String? = null,
+    onClearAttachment: () -> Unit = {},
+    isEnabled: Boolean,
+    isGenerating: Boolean
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        if (!attachedFileName.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(bottom = 6.dp)
+                    .background(SerenitySurface, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Default.AttachFile, contentDescription = null, tint = SerenityAccent, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(attachedFileName, color = Color.White, fontSize = 12.sp, maxLines = 1)
+                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(onClick = onClearAttachment, modifier = Modifier.size(18.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = SerenityError, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            IconButton(
+                onClick = onAttachFile,
+                enabled = true,
+                modifier = Modifier
+                    .padding(end = 4.dp, bottom = 4.dp)
+                    .background(SerenitySurface, CircleShape)
+                    .size(44.dp)
+            ) {
+                Icon(Icons.Default.AttachFile, contentDescription = "Attach File", tint = SerenityAccent)
+            }
+
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                placeholder = { Text("Command Serenity...", color = SerenityTextDim) },
+                enabled = true,
+                minLines = 1,
+                maxLines = 5,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = SerenityAccent,
+                    unfocusedBorderColor = SerenitySurface,
+                    cursorColor = SerenityAccent,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                shape = MaterialTheme.shapes.medium
+            )
+
+            val showStop = isGenerating && value.isBlank() && attachedFileName.isNullOrBlank()
+            val canSend = value.isNotBlank() || !attachedFileName.isNullOrBlank()
+
+            IconButton(
+                onClick = {
+                    if (showStop) {
+                        onStop()
+                    } else if (canSend) {
+                        onSend()
+                    }
+                },
+                enabled = showStop || canSend,
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .background(
+                        if (showStop) SerenityError
+                        else if (canSend) SerenityAccent
+                        else SerenitySurface,
+                        CircleShape
+                    )
+                    .size(44.dp)
+            ) {
+                Icon(
+                    imageVector = if (showStop) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
+                    contentDescription = if (showStop) "Stop Generation" else "Send",
+                    tint = if (showStop) Color.White else SerenityBackground
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActiveModelSelector(viewModel: ChatViewModel, uiState: com.example.serenitydroid.UiState) {
@@ -449,15 +870,8 @@ fun ActiveModelSelector(viewModel: ChatViewModel, uiState: com.example.serenityd
     val selectedModelName = if (selectedModel.isBlank()) "Default (Assets)" else selectedModel
     val isDifferentFromLoaded = uiState.isModelLoaded && uiState.loadedModelName != null && selectedModelName != uiState.loadedModelName
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             ExposedDropdownMenuBox(
                 expanded = expanded,
                 onExpandedChange = { expanded = it },
@@ -492,9 +906,7 @@ fun ActiveModelSelector(viewModel: ChatViewModel, uiState: com.example.serenityd
 
         if (isDifferentFromLoaded) {
             Surface(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 8.dp),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
                 shape = RoundedCornerShape(20.dp),
                 color = SerenityInference,
                 shadowElevation = 6.dp
@@ -505,136 +917,9 @@ fun ActiveModelSelector(viewModel: ChatViewModel, uiState: com.example.serenityd
                     colors = ButtonDefaults.buttonColors(containerColor = SerenityInference),
                     modifier = Modifier.height(32.dp)
                 ) {
-                    Icon(
-                        Icons.Default.SyncAlt,
-                        contentDescription = "Swap Core",
-                        tint = SerenityBackground,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Icon(Icons.Default.SyncAlt, contentDescription = "Swap Core", tint = SerenityBackground, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        "Swap?",
-                        color = SerenityBackground,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun ChatInputArea(value: String, onValueChange: (String) -> Unit, onSend: () -> Unit, isEnabled: Boolean) {
-    Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            value = value, onValueChange = onValueChange, modifier = Modifier.weight(1f),
-            placeholder = { Text("Command Serenity...", color = SerenityTextDim) },
-            enabled = isEnabled,
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SerenityAccent, unfocusedBorderColor = SerenitySurface, cursorColor = SerenityAccent, focusedTextColor = Color.White, unfocusedTextColor = Color.White),
-            shape = MaterialTheme.shapes.medium
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        IconButton(onClick = onSend, enabled = isEnabled && value.isNotBlank(), modifier = Modifier.background(if (isEnabled && value.isNotBlank()) SerenityAccent else SerenitySurface, CircleShape)) {
-            Icon(painter = painterResource(id = android.R.drawable.ic_menu_send), contentDescription = "Send", tint = SerenityBackground)
-        }
-    }
-}
-
-@Composable
-fun SessionHistoryOverlay(viewModel: ChatViewModel, uiState: com.example.serenitydroid.UiState) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = SerenitySurface.copy(alpha = 0.98f)),
-        shape = RoundedCornerShape(12.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(12.dp)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "SESSION HISTORY",
-                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = SerenityAccent)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = { viewModel.createNewSession() }) {
-                        Icon(Icons.Default.Add, contentDescription = "New Session", tint = SerenityAccent)
-                    }
-                    IconButton(onClick = { viewModel.toggleHistoryOverlay() }) {
-                        Icon(Icons.Default.Close, contentDescription = "Close Overlay", tint = SerenityTextDim)
-                    }
-                }
-            }
-
-            HorizontalDivider(color = SerenityBackground, modifier = Modifier.padding(vertical = 4.dp))
-
-            if (uiState.sessions.isEmpty()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("No saved sessions", color = SerenityTextDim, style = MaterialTheme.typography.bodyMedium)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(uiState.sessions) { session ->
-                        val isSelected = session.id == uiState.currentSessionId
-                        val formattedDate = remember(session.timestamp) {
-                            java.text.SimpleDateFormat("MMM dd, HH:mm", java.util.Locale.US).format(java.util.Date(session.timestamp))
-                        }
-                        
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = if (isSelected) SerenityAccent.copy(alpha = 0.15f) else SerenityBackground),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { viewModel.loadSession(session.id) },
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp).fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        session.title,
-                                        color = if (isSelected) SerenityAccent else Color.White,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        "$formattedDate • ${session.messages.size} msgs",
-                                        color = SerenityTextDim,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { viewModel.deleteSession(session.id) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete Session", tint = SerenityError, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = SerenityBackground, modifier = Modifier.padding(vertical = 4.dp))
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { viewModel.clearCurrentSession() }) {
-                    Text("CLEAR CURRENT", color = SerenityError, fontSize = 11.sp)
-                }
-                TextButton(onClick = { viewModel.clearAllSessions() }) {
-                    Text("CLEAR ALL HISTORY", color = SerenityError, fontSize = 11.sp)
+                    Text("Swap?", color = SerenityBackground, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

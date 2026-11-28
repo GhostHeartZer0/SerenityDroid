@@ -31,11 +31,6 @@
             </intent-filter>
         </activity>
         <activity
-            android:name=".SettingsActivity"
-            android:exported="false"
-            android:label="@string/title_activity_settings"
-            android:theme="@style/Theme.SerenityDroid" />
-        <activity
             android:name=".ModelInstallerActivity"
             android:exported="false"
             android:label="@string/title_activity_settings"
@@ -56,7 +51,9 @@
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="text/x-markdown" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="application/pdf" />
                 <data android:pathPattern=".*\\.md" />
+                <data android:pathPattern=".*\\.pdf" />
             </intent-filter>
         </activity>
 

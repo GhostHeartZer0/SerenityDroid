@@ -1,16 +1,51 @@
 package com.example.serenitydroid.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.*
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
-import androidx.compose.runtime.*
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -19,7 +54,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.serenitydroid.ChatViewModel
-import com.example.serenitydroid.ui.theme.*
+import com.example.serenitydroid.ui.theme.SerenityAccent
+import com.example.serenitydroid.ui.theme.SerenityBackground
+import com.example.serenitydroid.ui.theme.SerenityError
+import com.example.serenitydroid.ui.theme.SerenityInference
+import com.example.serenitydroid.ui.theme.SerenitySurface
+import com.example.serenitydroid.ui.theme.SerenityTextDim
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -230,12 +270,12 @@ fun HardwareTab(viewModel: ChatViewModel, state: com.example.serenitydroid.UiSta
 
     HorizontalDivider(color = SerenitySurface, modifier = Modifier.padding(vertical = 12.dp))
 
-    Text("EXPERIMENTAL PERFORMANCE LEVELS", color = SerenityAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+    Text("ADDITIONAL LEVELS", color = SerenityAccent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
     
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Enable Level 6 (Cecilia)", color = Color.White)
-            Text("Unlocks Cecilia persona on performance slider", style = MaterialTheme.typography.bodySmall, color = SerenityInference)
+            Text("Enable Level 6 (Serenity Prime)", color = Color.White)
+            Text("Unlocks Serenity Prime persona on performance slider", style = MaterialTheme.typography.bodySmall, color = SerenityInference)
         }
         Switch(
             checked = state.enableLvl6,
@@ -246,8 +286,8 @@ fun HardwareTab(viewModel: ChatViewModel, state: com.example.serenitydroid.UiSta
 
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("Enable Level 7 (Transcendent)", color = Color.White)
-            Text("Unlocks Transcendent persona on performance slider", style = MaterialTheme.typography.bodySmall, color = SerenityInference)
+            Text("Enable Level 7 (Cecilia)", color = Color.White)
+            Text("Unlocks Cecilia persona on performance slider", style = MaterialTheme.typography.bodySmall, color = SerenityInference)
         }
         Switch(
             checked = state.enableLvl7,
