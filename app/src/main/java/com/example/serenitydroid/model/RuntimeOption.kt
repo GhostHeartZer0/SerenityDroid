@@ -15,25 +15,15 @@ enum class RuntimeOption(
         isChildOfGenieX = true,
         extensions = setOf("gguf", "bin")
     ),
-    TFLITE(
-        displayName = "TFLite",
-        isChildOfGenieX = false,
-        extensions = setOf("tflite", "litertlm", "task")
-    ),
     QUALCOMM_AI_RUNTIME(
         displayName = "Qualcomm® AI Runtime",
         isChildOfGenieX = false,
         extensions = setOf("dlc", "bin", "so")
     ),
-    ONNX_RUNTIME(
-        displayName = "ONNX Runtime",
-        isChildOfGenieX = false,
-        extensions = setOf("onnx", "ort")
-    ),
     QUALCOMM_VOICE_AI(
         displayName = "Qualcomm® Voice AI",
         isChildOfGenieX = false,
-        extensions = setOf("wav", "tflite", "bin")
+        extensions = setOf("wav", "bin")
     );
 
     companion object {

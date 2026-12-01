@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
@@ -30,9 +31,40 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: ChatViewModel by viewModels()
 
-    private val modelInstallerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) {
-            viewModel.updateAvailableModels()
+    private val selectModelFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        treeUri?.let { uri ->
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Ignore if provider does not grant persistable permission
+            }
+            val resolvedPath = resolveTreeUriToPath(uri)
+            if (resolvedPath != null) {
+                viewModel.setModelDirectory(resolvedPath)
+                Toast.makeText(this, "Model folder: $resolvedPath", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Could not resolve folder path. Pick a folder on Internal Storage.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun resolveTreeUriToPath(treeUri: Uri): String? {
+        val docId = android.provider.DocumentsContract.getTreeDocumentId(treeUri) ?: return null
+        val parts = docId.split(":", limit = 2)
+        val volume = parts.getOrNull(0) ?: return null
+        val relative = parts.getOrNull(1).orEmpty().trimStart('/')
+        return when {
+            volume.equals("primary", ignoreCase = true) ->
+                if (relative.isEmpty()) "/storage/emulated/0" else "/storage/emulated/0/$relative"
+            volume.equals("home", ignoreCase = true) ->
+                if (relative.isEmpty()) "/storage/emulated/0/Documents" else "/storage/emulated/0/Documents/$relative"
+            else ->
+                if (relative.isEmpty()) "/storage/$volume" else "/storage/$volume/$relative"
         }
     }
 
@@ -45,6 +77,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         
         setContent {
@@ -72,13 +105,16 @@ class MainActivity : ComponentActivity() {
                     "Settings" -> {
                         SettingsScreen(
                             viewModel = viewModel,
-                            onBack = { currentScreen = "Home" },
+                            onBack = {
+                                viewModel.reloadIfLoaded()
+                                currentScreen = "Home"
+                            },
                             onOpenParameters = { currentScreen = "Parameters" },
                             onOpenDocs = {
                                 startActivity(Intent(this, com.example.serenity_md_viewer.MdViewerActivity::class.java))
                             },
-                            onDownloadMore = {
-                                modelInstallerLauncher.launch(Intent(this, ModelInstallerActivity::class.java))
+                            onSelectModelFolder = {
+                                selectModelFolderLauncher.launch(null)
                             },
                             onBrowseFileExplorer = {
                                 openDocument.launch(arrayOf("*/*"))
@@ -141,6 +177,11 @@ class MainActivity : ComponentActivity() {
             if (clean.isNotBlank()) name = clean
         }
         return name
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.updateAvailableModels(showToast = false)
     }
 
     override fun onPause() {

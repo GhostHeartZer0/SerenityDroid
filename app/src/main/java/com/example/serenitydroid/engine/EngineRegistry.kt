@@ -45,11 +45,9 @@ object EngineRegistry {
         hasQnnHtp = File(libDirFile, "libQnnHtp.so").exists()
         hasOpenMp = File(libDirFile, "libomp.so").exists() || File(libDirFile, "libgomp.so").exists() || File(libDirFile, "libiomp5.so").exists()
 
-        // NPU is supported if essential GenieX/QNN cores are present, OR if LiteRT NPU dispatch is present
-        val hasLiteRtNpu = File(libDirFile, "liblitert_dispatch.so").exists()
-        isNpuSupported = (hasGenieXCore && hasLlamaPlugin) || hasQnnHtp || hasLiteRtNpu
+        isNpuSupported = (hasGenieXCore && hasLlamaPlugin) || hasQnnHtp
         
         isInitialized = true
-        Log.i(TAG, "EngineRegistry initialized: NPU=$isNpuSupported (GenieCore=$hasGenieXCore, QNN=$hasQnnHtp, LiteRT_NPU=$hasLiteRtNpu)")
+        Log.i(TAG, "EngineRegistry initialized: NPU=$isNpuSupported (GenieCore=$hasGenieXCore, QNN=$hasQnnHtp)")
     }
 }

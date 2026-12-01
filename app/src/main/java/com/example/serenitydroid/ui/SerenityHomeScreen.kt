@@ -10,24 +10,31 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -52,12 +59,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,7 +81,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -99,10 +113,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.serenitydroid.ChatViewModel
-import com.example.serenitydroid.engine.DeviceBackendMode
 import com.example.serenitydroid.model.ChatMessage
 import com.example.serenitydroid.model.SenderType
 import com.example.serenitydroid.ui.theme.SerenityAccent
@@ -113,7 +127,7 @@ import com.example.serenitydroid.ui.theme.SerenitySurface
 import com.example.serenitydroid.ui.theme.SerenityTextDim
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SerenityHomeScreen(
     viewModel: ChatViewModel,
@@ -131,7 +145,9 @@ fun SerenityHomeScreen(
     var searchQuery by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val isImeVisible = WindowInsets.isImeVisible
 
     val lastMsgLength = remember(messages.lastOrNull()?.text?.length) {
         messages.lastOrNull()?.text?.length ?: 0
@@ -143,6 +159,14 @@ fun SerenityHomeScreen(
         }
     }
 
+    LaunchedEffect(uiState.errorMessage, uiState.attachmentError) {
+        val err = uiState.errorMessage ?: uiState.attachmentError
+        if (!err.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(err)
+            viewModel.dismissError()
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -150,7 +174,7 @@ fun SerenityHomeScreen(
                 drawerContainerColor = SerenitySurface,
                 modifier = Modifier.width(320.dp)
             ) {
-                Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,6 +312,8 @@ fun SerenityHomeScreen(
         }
     ) {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets.statusBars,
             topBar = {
                 CenterAlignedTopAppBar(
                     title = {
@@ -308,11 +334,15 @@ fun SerenityHomeScreen(
                                 Text(
                                     text = uiState.modelStatusText,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = FontFamily.Monospace,
                                         color = if (uiState.isModelLoaded) SerenityAccent else SerenityInference,
                                         fontSize = 10.sp
-                                    )
+                                    ),
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                    softWrap = true
                                 )
                             }
                         }
@@ -338,8 +368,14 @@ fun SerenityHomeScreen(
             },
             containerColor = SerenityBackground
         ) { padding ->
-            Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-                if (uiState.isModelLoading || uiState.isGenerating) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                if (uiState.isModelLoading || uiState.isGenerating || uiState.isMultimodalLoading) {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
                         color = if (uiState.isGenerating) SerenityInference else SerenityAccent,
@@ -415,14 +451,21 @@ fun SerenityHomeScreen(
                     attachedFileName = uiState.attachedFileName,
                     onClearAttachment = { viewModel.clearAttachedFile() },
                     isEnabled = uiState.isModelLoaded,
-                    isGenerating = uiState.isGenerating
+                    isGenerating = uiState.isGenerating,
+                    isMultimodalLoading = uiState.isMultimodalLoading,
+                    isMultimodalReady = uiState.isMultimodalReady,
+                    multimodalStatusMessage = uiState.multimodalStatusMessage,
+                    attachmentError = uiState.attachmentError
                 )
 
-                SystemControlsRow(
-                    selectedLevel = activePersona.level,
-                    availableLevels = viewModel.getAvailableLevels(),
-                    onApplyLevel = { viewModel.setSelectedLevel(it) }
-                )
+                AnimatedVisibility(visible = !isImeVisible) {
+                    SystemControlsRow(
+                        selectedLevel = activePersona.level,
+                        personaName = activePersona.name,
+                        availableLevels = viewModel.getAvailableLevels(),
+                        onApplyLevel = { viewModel.setSelectedLevel(it) }
+                    )
+                }
             }
         }
     }
@@ -475,30 +518,25 @@ fun QuickCoreBottomSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = SerenitySurface
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             Text(
-                "AI CORE & BACKEND CONTROLS",
-                style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = SerenityAccent)
+                "AI CORE & QUICK SETTINGS",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = SerenityAccent
+                )
             )
 
+            // 1. AI Core Selector + Load/Unload + Hardware Info
             ActiveModelSelector(viewModel, uiState)
-
-            Text("HARDWARE BACKEND", style = MaterialTheme.typography.labelSmall, color = SerenityTextDim)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DeviceBackendMode.values().forEach { mode ->
-                    val isSelected = uiState.backendMode == mode
-                    Button(
-                        onClick = { viewModel.setBackendMode(mode) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(4.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isSelected) SerenityAccent else SerenityBackground
-                        )
-                    ) {
-                        Text(mode.name, fontSize = 11.sp, color = if (isSelected) SerenityBackground else Color.White)
-                    }
-                }
-            }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!uiState.isModelLoaded) {
@@ -508,7 +546,11 @@ fun QuickCoreBottomSheet(
                         enabled = !uiState.isModelLoading,
                         colors = ButtonDefaults.buttonColors(containerColor = SerenityAccent)
                     ) {
-                        Text(if (uiState.isModelLoading) "INITIALIZING..." else "LOAD CORE", color = SerenityBackground, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (uiState.isModelLoading) "INITIALIZING..." else "LOAD CORE",
+                            color = SerenityBackground,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 } else {
                     Button(
@@ -527,7 +569,91 @@ fun QuickCoreBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            if (uiState.needsCoreReload && uiState.isModelLoaded) {
+                Button(
+                    onClick = { viewModel.reloadIfLoaded(); onDismiss() },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = SerenityInference)
+                ) {
+                    Text("APPLY KV CHANGES & RELOAD CORE", color = SerenityBackground, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+
+            HorizontalDivider(color = SerenityBackground)
+
+            // 2. Quick Settings: History Context Mode
+            Text("HISTORY CONTEXT", style = MaterialTheme.typography.labelSmall, color = SerenityTextDim, fontFamily = FontFamily.Monospace)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.example.serenitydroid.data.HistoryLookupMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = uiState.historyLookupMode == mode,
+                        onClick = { viewModel.setHistoryLookupMode(mode) },
+                        label = { Text(mode.name, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.weight(1f),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SerenityAccent,
+                            selectedLabelColor = SerenityBackground,
+                            containerColor = SerenityBackground,
+                            labelColor = Color.White
+                        )
+                    )
+                }
+            }
+
+            // 3. Quick Settings: KV Cache Size
+            Text("KV CACHE SIZE", style = MaterialTheme.typography.labelSmall, color = SerenityTextDim, fontFamily = FontFamily.Monospace)
+            val kvOptions = listOf(2048, 4096, 8192, 16384, 32768)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                kvOptions.forEach { size ->
+                    val isSelected = uiState.kvCacheSize == size
+                    Button(
+                        onClick = { viewModel.setKvCacheSize(size) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isSelected) SerenityAccent else SerenityBackground
+                        ),
+                        modifier = Modifier.weight(1f).height(36.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp)
+                    ) {
+                        Text(
+                            "${size / 1024}K",
+                            color = if (isSelected) SerenityBackground else Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // 4. Quick Settings: KV Cache Quantization
+            Text("KV CACHE QUANTIZATION", style = MaterialTheme.typography.labelSmall, color = SerenityTextDim, fontFamily = FontFamily.Monospace)
+            Card(colors = CardDefaults.cardColors(containerColor = SerenityBackground)) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    KvQuantSelector("K Cache", uiState.kvQuantK) { viewModel.setParameter(kvK = it) }
+                    HorizontalDivider(color = SerenitySurface)
+                    KvQuantSelector("V Cache", uiState.kvQuantV) { viewModel.setParameter(kvV = it) }
+                }
+            }
+
+            // 5. Quick Settings: Ghost Mode
+            Card(colors = CardDefaults.cardColors(containerColor = SerenityBackground)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Ghost Mode (Ephemeral)", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                        Text("RAM-only chat; sessions are not written to disk", color = SerenityTextDim, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = uiState.isGhostMode,
+                        onCheckedChange = { viewModel.setGhostMode(it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = SerenityAccent)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
@@ -769,26 +895,69 @@ fun ChatInputArea(
     attachedFileName: String? = null,
     onClearAttachment: () -> Unit = {},
     isEnabled: Boolean,
-    isGenerating: Boolean
+    isGenerating: Boolean,
+    isMultimodalLoading: Boolean = false,
+    isMultimodalReady: Boolean = false,
+    multimodalStatusMessage: String? = null,
+    attachmentError: String? = null
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .imePadding()
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
+        if (!attachmentError.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .background(SerenityError.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Default.Close, contentDescription = null, tint = SerenityError, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(attachmentError, color = SerenityError, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                IconButton(onClick = onClearAttachment, modifier = Modifier.size(18.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear Error", tint = SerenityError, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+
         if (!attachedFileName.isNullOrBlank()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .padding(bottom = 6.dp)
-                    .background(SerenitySurface, RoundedCornerShape(12.dp))
+                    .background(
+                        if (isMultimodalReady) SerenityAccent.copy(alpha = 0.15f) else SerenitySurface,
+                        RoundedCornerShape(12.dp)
+                    )
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
-                Icon(Icons.Default.AttachFile, contentDescription = null, tint = SerenityAccent, modifier = Modifier.size(16.dp))
+                if (isMultimodalLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        color = SerenityAccent,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.AttachFile,
+                        contentDescription = null,
+                        tint = if (isMultimodalReady) SerenityAccent else Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(attachedFileName, color = Color.White, fontSize = 12.sp, maxLines = 1)
+                Column {
+                    Text(attachedFileName, color = Color.White, fontSize = 12.sp, maxLines = 1)
+                    if (isMultimodalLoading && !multimodalStatusMessage.isNullOrBlank()) {
+                        Text(multimodalStatusMessage, color = SerenityAccent, fontSize = 10.sp)
+                    } else if (isMultimodalReady) {
+                        Text("Multimodal Ready", color = SerenityAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
                 Spacer(modifier = Modifier.width(6.dp))
                 IconButton(onClick = onClearAttachment, modifier = Modifier.size(18.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Clear", tint = SerenityError, modifier = Modifier.size(14.dp))
@@ -830,7 +999,8 @@ fun ChatInputArea(
             )
 
             val showStop = isGenerating && value.isBlank() && attachedFileName.isNullOrBlank()
-            val canSend = value.isNotBlank() || !attachedFileName.isNullOrBlank()
+            val hasContent = value.isNotBlank() || !attachedFileName.isNullOrBlank()
+            val canSend = hasContent && attachmentError == null
 
             IconButton(
                 onClick = {
@@ -867,10 +1037,14 @@ fun ActiveModelSelector(viewModel: ChatViewModel, uiState: com.example.serenityd
     val availableModels by viewModel.availableModels.collectAsState()
     var expanded by remember { mutableStateOf(false) }
     val selectedModel = uiState.customModelPath ?: ""
-    val selectedModelName = if (selectedModel.isBlank()) "Default (Assets)" else selectedModel
-    val isDifferentFromLoaded = uiState.isModelLoaded && uiState.loadedModelName != null && selectedModelName != uiState.loadedModelName
+    val selectedModelFileName = if (selectedModel.isBlank()) null else java.io.File(selectedModel).name
+    val selectedModelName = selectedModelFileName ?: "Default (Assets)"
+    val isDifferentFromLoaded = uiState.isModelLoaded && (
+        (selectedModel.isBlank() && uiState.loadedModelName != null) ||
+        (selectedModelFileName != null && selectedModelFileName != uiState.loadedModelName)
+    )
 
-    Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             ExposedDropdownMenuBox(
                 expanded = expanded,
@@ -879,47 +1053,197 @@ fun ActiveModelSelector(viewModel: ChatViewModel, uiState: com.example.serenityd
             ) {
                 OutlinedTextField(
                     value = selectedModelName,
-                    onValueChange = {}, readOnly = true, label = { Text("ACTIVE CORE") },
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("ACTIVE CORE", fontFamily = FontFamily.Monospace) },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                     modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, true).fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = SerenityAccent, unfocusedBorderColor = SerenitySurface, disabledTextColor = Color.White),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SerenityAccent,
+                        unfocusedBorderColor = SerenitySurface,
+                        disabledTextColor = Color.White
+                    ),
+                    singleLine = false,
+                    maxLines = 3,
                     enabled = !uiState.isModelLoading && !uiState.isGenerating
                 )
-                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.background(SerenitySurface)) {
-                    DropdownMenuItem(text = { Text("Default (Assets)", color = Color.White) }, onClick = { viewModel.setCustomModel(""); expanded = false })
-                    availableModels.forEach { modelFile ->
+                ExposedDropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                    modifier = Modifier
+                        .background(SerenitySurface)
+                        .heightIn(max = 280.dp)
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Default (Assets)",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = SerenityAccent.copy(alpha = 0.2f)
+                                ) {
+                                    Text(
+                                        "BUILT-IN",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SerenityAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            viewModel.setCustomModel("")
+                            expanded = false
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    )
+
+                    if (uiState.isRefreshingModels) {
                         DropdownMenuItem(
-                            text = { Row { Text(modelFile.name, modifier = Modifier.weight(1f), color = Color.White); Text(modelFile.getTopCompatibleEngine(LocalContext.current), style = MaterialTheme.typography.labelSmall, color = SerenityInference) } },
-                            onClick = { viewModel.setCustomModel(modelFile.file.name); expanded = false }
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = SerenityAccent,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text("Refreshing catalog...", color = SerenityAccent, fontSize = 12.sp)
+                                }
+                            },
+                            onClick = {},
+                            enabled = false
                         )
+                    } else if (availableModels.isEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("No custom models found in folder", color = SerenityTextDim, fontSize = 12.sp) },
+                            onClick = {},
+                            enabled = false
+                        )
+                    } else {
+                        availableModels.forEachIndexed { index, modelFile ->
+                            if (index > 0) {
+                                HorizontalDivider(color = SerenityBackground.copy(alpha = 0.5f), thickness = 0.5.dp)
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(
+                                                text = modelFile.name,
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                maxLines = 4,
+                                                overflow = TextOverflow.Ellipsis,
+                                                softWrap = true
+                                            )
+                                            if (modelFile.mmprojFile != null) {
+                                                Text(
+                                                    text = "paired: ${modelFile.mmprojFile.name}",
+                                                    color = SerenityAccent,
+                                                    fontSize = 10.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    softWrap = true
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = SerenityInference.copy(alpha = 0.2f)
+                                        ) {
+                                            Text(
+                                                text = modelFile.getTopCompatibleEngine(LocalContext.current),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SerenityInference,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                fontSize = 9.sp
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    viewModel.setCustomModel(modelFile.file.absolutePath)
+                                    expanded = false
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }
+
             Spacer(modifier = Modifier.width(8.dp))
+
             IconButton(
-                onClick = { viewModel.updateAvailableModels() },
+                onClick = { viewModel.updateAvailableModels(showToast = true) },
+                enabled = !uiState.isRefreshingModels,
                 modifier = Modifier.background(SerenitySurface, CircleShape).size(40.dp)
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh Catalog", tint = SerenityAccent, modifier = Modifier.size(20.dp))
+                if (uiState.isRefreshingModels) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = SerenityAccent,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = "Refresh Catalog",
+                        tint = SerenityAccent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
         if (isDifferentFromLoaded) {
             Surface(
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = SerenityInference,
-                shadowElevation = 6.dp
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                color = SerenityInference.copy(alpha = 0.15f)
             ) {
-                Button(
-                    onClick = { viewModel.loadModel() },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = SerenityInference),
-                    modifier = Modifier.height(32.dp)
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.SyncAlt, contentDescription = "Swap Core", tint = SerenityBackground, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Swap?", color = SerenityBackground, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Selected core differs from active loaded core",
+                        color = SerenityInference,
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = { viewModel.loadModel() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SerenityInference),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.SyncAlt, contentDescription = "Swap Core", tint = SerenityBackground, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("SWAP CORE", color = SerenityBackground, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -929,6 +1253,7 @@ fun ActiveModelSelector(viewModel: ChatViewModel, uiState: com.example.serenityd
 @Composable
 fun SystemControlsRow(
     selectedLevel: Int,
+    personaName: String = "",
     availableLevels: List<Int>,
     onApplyLevel: (Int) -> Unit
 ) {
@@ -943,7 +1268,9 @@ fun SystemControlsRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("PERFORMANCE LEVEL: LVL $selectedLevel", style = MaterialTheme.typography.labelSmall, color = SerenityAccent, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            val cleanName = personaName.replace(Regex("^LVL \\d+:\\s*"), "").ifBlank { null }
+            val levelText = if (cleanName != null) "Lvl $selectedLevel: $cleanName" else "Lvl $selectedLevel"
+            Text(levelText, style = MaterialTheme.typography.labelSmall, color = SerenityAccent, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
         }
         Slider(
             value = currentIndex.toFloat(),
