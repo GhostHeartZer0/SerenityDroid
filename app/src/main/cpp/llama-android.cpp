@@ -593,7 +593,7 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_applyChatTemplate(
     return env->NewStringUTF(formatted.c_str());
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jint JNICALL
 Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1init(
         JNIEnv *env,
         jobject /* this */,
@@ -609,8 +609,9 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1init(
     std::lock_guard<std::mutex> lock(g_mutex);
     g_cancel_requested = false;
     if (!g_model || !g_ctx) {
+        g_last_error = "Model or context is not loaded.";
         g_is_done = true;
-        return;
+        return -1;
     }
 
     if (g_sampler != nullptr) {
@@ -631,6 +632,14 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1init(
     prompt_tokens.resize((size_t)n_tokens);
 
     env->ReleaseStringUTFChars(prompt_jni, prompt);
+
+    uint32_t n_ctx = llama_n_ctx(g_ctx);
+    if ((uint32_t)n_tokens > n_ctx) {
+        g_last_error = "Prompt context full (" + std::to_string(n_tokens) + " > " + std::to_string(n_ctx) + " tokens). Increase KV Cache Size in Settings or clear conversation history.";
+        ANDROID_LOG_ERROR(g_last_error.c_str());
+        g_is_done = true;
+        return -1;
+    }
 
     auto sparams = llama_sampler_chain_default_params();
     g_sampler = llama_sampler_chain_init(sparams);
@@ -669,19 +678,23 @@ Java_com_example_serenitydroid_jni_LlamaAndroid_completion_1init(
             if (g_cancel_requested) {
                 g_last_tokens.clear();
                 g_is_done = true;
-                return;
+                g_last_error = "Generation cancelled.";
+                return -1;
             }
             size_t current_chunk = std::min(batch_size, prompt_tokens.size() - i);
             llama_batch batch = llama_batch_get_one(&prompt_tokens[i], (int32_t)current_chunk);
             if (llama_decode(g_ctx, batch) != 0) {
-                ANDROID_LOG_ERROR("llama_decode prompt batch failed");
+                g_last_error = "llama_decode failed during prompt prefill.";
+                ANDROID_LOG_ERROR(g_last_error.c_str());
                 g_last_tokens.clear();
                 g_is_done = true;
-                return;
+                return -1;
             }
         }
     }
     g_is_done = false;
+    g_last_error.clear();
+    return 0;
 }
 
 JNIEXPORT jstring JNICALL

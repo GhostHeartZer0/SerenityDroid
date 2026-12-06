@@ -54,7 +54,7 @@ object LlamaAndroid {
         penaltyRepeat: Float = 1.1f,
         penaltyFreq: Float = 0.0f,
         penaltyPresent: Float = 0.0f
-    )
+    ): Int
 
     external fun completion_init_multimodal(
         prompt: String,

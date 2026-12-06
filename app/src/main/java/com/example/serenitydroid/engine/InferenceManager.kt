@@ -164,13 +164,17 @@ class InferenceManager(
     private var activeEngineType: EngineType = EngineType.UNKNOWN
     private var currentConfig: ModelConfig = ModelConfig()
     private var loadedMmprojPath: String? = null
+    private var internalIsModelLoaded: Boolean = false
+    private var internalIsMmprojLoaded: Boolean = false
 
     var activeBackendName: String = "NOT LOADED"
         private set
 
     val isModelLoaded: Boolean
-        get() = ((activeEngineType == EngineType.LLAMA_CPP) && LlamaAndroid.isModelLoaded()) ||
-                ((activeEngineType == EngineType.GENIE_X) && llmWrapper != null)
+        get() = internalIsModelLoaded && (
+            (activeEngineType == EngineType.LLAMA_CPP) ||
+            (activeEngineType == EngineType.GENIE_X && llmWrapper != null)
+        )
 
     private fun isNpuSupported(): Boolean {
         return EngineRegistry.isNpuSupported
@@ -194,7 +198,7 @@ class InferenceManager(
     suspend fun ensureMultimodalReady(modality: MediaModality, searchDirs: List<File>): Result<String> = withContext(Dispatchers.IO) {
         when (activeEngineType) {
             EngineType.LLAMA_CPP -> {
-                if (LlamaAndroid.isMultimodalLoaded()) {
+                if (isMultimodalLoaded()) {
                     if (modality == MediaModality.AUDIO && !LlamaAndroid.supportsAudio()) {
                         return@withContext Result.failure(IllegalStateException("Loaded mmproj does not support audio."))
                     }
@@ -212,8 +216,10 @@ class InferenceManager(
                     res = LlamaAndroid.loadMmproj(mmproj.absolutePath, useGpu = false)
                 }
                 if (res != 0) {
+                    internalIsMmprojLoaded = false
                     return@withContext Result.failure(IllegalStateException("Failed to load ${mmproj.name}: ${LlamaAndroid.getLastError()}"))
                 }
+                internalIsMmprojLoaded = true
                 loadedMmprojPath = mmproj.absolutePath
                 Result.success("Loaded ${mmproj.name}")
             }
@@ -224,7 +230,7 @@ class InferenceManager(
         }
     }
 
-    fun isMultimodalLoaded(): Boolean = LlamaAndroid.isMultimodalLoaded()
+    fun isMultimodalLoaded(): Boolean = internalIsMmprojLoaded && (activeEngineType == EngineType.LLAMA_CPP)
 
     suspend fun loadModel(
         modelPath: String, 
@@ -259,13 +265,14 @@ class InferenceManager(
                 Log.i(TAG, "Routing GGUF to native llama.cpp (target=$backendMode)")
                 val effectiveBackend = when (backendMode) {
                     DeviceBackendMode.CPU -> DeviceBackendMode.CPU
+                    DeviceBackendMode.NPU -> DeviceBackendMode.NPU
                     else -> DeviceBackendMode.GPU
                 }
                 val res = loadLlamaModel(modelPath, effectiveBackend, config)
                 if (res == 0) {
                     0
                 } else if (effectiveBackend != DeviceBackendMode.CPU) {
-                    Log.w(TAG, "llama.cpp GPU load failed ($res), retrying on CPU...")
+                    Log.w(TAG, "llama.cpp GPU/NPU load failed ($res), retrying on CPU...")
                     loadLlamaModel(modelPath, DeviceBackendMode.CPU, config)
                 } else {
                     res
@@ -377,6 +384,7 @@ class InferenceManager(
                 if (result.isSuccess) {
                     this.llmWrapper = result.getOrNull()
                     activeEngineType = EngineType.GENIE_X
+                    internalIsModelLoaded = true
                     activeBackendName = "Genie X (${computeUnit.name} / $pluginId)"
                     Log.i(TAG, "Successfully initialized Genie X LlmWrapper for $modelName on ${computeUnit.name} ($pluginId)")
                     delay(300)
@@ -387,10 +395,12 @@ class InferenceManager(
                 }
             }
 
+            internalIsModelLoaded = false
             activeBackendName = "GENIE_X ALL BACKENDS FAILED"
             return -1
         } catch (e: Exception) {
             Log.e(TAG, "Genie X loading failed: ${e.message}", e)
+            internalIsModelLoaded = false
             activeBackendName = "GENIE_X EXCEPTION"
             return -1
         }
@@ -433,6 +443,7 @@ class InferenceManager(
 
         if (res == 0) {
             activeEngineType = EngineType.LLAMA_CPP
+            internalIsModelLoaded = true
             activeBackendName = LlamaAndroid.getBackendName()
             if (backendMode == DeviceBackendMode.CPU || (backendMode == DeviceBackendMode.AUTO && activeBackendName.contains("CPU"))) {
                 Log.w(TAG, "Running in SEVERE COMPATIBILITY MODE: CPU only. Performance will be limited.")
@@ -441,6 +452,7 @@ class InferenceManager(
             return 0
         } else {
             Log.e(TAG, "Failed to load llama.cpp model: $res")
+            internalIsModelLoaded = false
             activeBackendName = "LLAMA_CPP FAILED ($res)"
             return -1
         }
@@ -544,7 +556,7 @@ class InferenceManager(
             }
 
             val res = if (mediaBufferList.isNotEmpty()) {
-                if (!LlamaAndroid.isMultimodalLoaded()) {
+                if (!isMultimodalLoaded()) {
                     throw IllegalStateException("Multimodal projector (mmproj) is not loaded.")
                 }
                 val promptWithMedia = "<__media__>\n$formattedPrompt"
@@ -570,11 +582,12 @@ class InferenceManager(
                     penaltyFreq = currentConfig.frequencyPenalty,
                     penaltyPresent = currentConfig.presencePenalty
                 )
-                0
             }
 
             if (res != 0) {
-                throw IllegalStateException("Generation init failed: ${LlamaAndroid.getLastError()}")
+                val err = LlamaAndroid.getLastError()
+                val msg = if (err.isNotBlank()) err else "Generation init failed (code $res)."
+                throw IllegalStateException(msg)
             }
 
             val fullResponseRaw = StringBuilder()
@@ -721,7 +734,8 @@ class InferenceManager(
         var tokens = 0
         try {
             if (activeEngineType == EngineType.LLAMA_CPP) {
-                LlamaAndroid.completion_init("Why is the sky blue?")
+                val initRes = LlamaAndroid.completion_init("Why is the sky blue?")
+                if (initRes != 0) return@withContext "Error: Benchmark init failed (${LlamaAndroid.getLastError()})"
                 repeat(30) {
                     val t = LlamaAndroid.completion_loop()
                     if (t == "[EOS]" || t.isEmpty()) return@repeat
@@ -760,6 +774,8 @@ class InferenceManager(
         } catch (e: Exception) {
             e.printStackTrace()
         } finally {
+            internalIsModelLoaded = false
+            internalIsMmprojLoaded = false
             llmWrapper = null
             loadedMmprojPath = null
             activeEngineType = EngineType.UNKNOWN
