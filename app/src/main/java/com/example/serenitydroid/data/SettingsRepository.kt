@@ -69,6 +69,7 @@ class SettingsRepository @Inject constructor(
     }
 
     private val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+    private val pqcVault by lazy { com.example.serenitydroid.crypto.AndroidKeystoreVault(context) }
     
     private val _settingsFlow = MutableStateFlow(loadSettings())
     val settingsFlow: StateFlow<SettingsData> = _settingsFlow.asStateFlow()
@@ -181,5 +182,26 @@ class SettingsRepository @Inject constructor(
             putString("history_lookup_mode", data.historyLookupMode.name)
             apply()
         }
+    }
+
+    fun saveSensitiveString(key: String, value: String) {
+        val sealed = pqcVault.sealColumn("settings:$key", value)
+        prefs.edit().putString("pqc_v2_$key", sealed).remove(key).apply()
+    }
+
+    fun readSensitiveString(key: String): String? {
+        val sealed = prefs.getString("pqc_v2_$key", null)
+        if (sealed != null) {
+            require(sealed.startsWith("pqc_v2:")) { "Unsupported secret format for $key" }
+            return pqcVault.unsealColumn("settings:$key", sealed)
+        }
+        val legacy = prefs.getString(key, null) ?: return null
+        require(!legacy.startsWith("pqc_v1:")) { "pqc_v1 secrets are rejected" }
+        saveSensitiveString(key, legacy)
+        return legacy
+    }
+
+    fun removeSensitiveString(key: String) {
+        prefs.edit().remove("pqc_v2_$key").remove(key).apply()
     }
 }

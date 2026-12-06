@@ -940,6 +940,8 @@ class ChatViewModel @Inject constructor(
         settingsRepository.updateSettings { it.copy(isStickyBottomScroll = enabled) }
     }
 
+    private val pqcVault by lazy { com.example.serenitydroid.crypto.AndroidKeystoreVault(context) }
+
     fun clearCurrentSession() {
         _messages.value = emptyList()
         inferenceManager.resetConversation(_activePersona.value.systemPrompt)
@@ -965,7 +967,8 @@ class ChatViewModel @Inject constructor(
             val file = java.io.File(sessionDir, "$sessionId.json")
             if (file.exists()) {
                 runCatching {
-                    val json = JSONObject(file.readText())
+                    val text = pqcVault.readSessionText(file, sessionId) ?: return@runCatching
+                    val json = JSONObject(text)
                     val arr = json.getJSONArray("messages")
                     val list = mutableListOf<ChatMessage>()
                     for (i in 0 until arr.length()) {
@@ -1024,7 +1027,11 @@ class ChatViewModel @Inject constructor(
                     arr.put(o)
                 }
                 json.put("messages", arr)
-                file.writeText(json.toString())
+                pqcVault.writeSessionEnczV2(
+                    file,
+                    currentId,
+                    json.toString().toByteArray(Charsets.UTF_8)
+                )
                 loadSessionList()
             }
         }
@@ -1036,7 +1043,9 @@ class ChatViewModel @Inject constructor(
             val files = sessionDir.listFiles { _, name -> name.endsWith(".json") } ?: emptyArray()
             val list = files.mapNotNull { file ->
                 runCatching {
-                    val json = JSONObject(file.readText())
+                    val text = pqcVault.readSessionText(file, file.nameWithoutExtension)
+                        ?: return@mapNotNull null
+                    val json = JSONObject(text)
                     val id = json.getString("id")
                     val title = json.optString("title", "Session")
                     val timestamp = json.optLong("timestamp", file.lastModified())

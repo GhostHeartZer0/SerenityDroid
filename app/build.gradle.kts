@@ -199,6 +199,9 @@ dependencies {
     // ADD THIS LINE FOR JSON PARSING
     implementation(libs.gson)
 
+    // Post-Quantum Cryptography (BC 1.87 Lightweight API)
+    implementation(libs.bcprov)
+
     // ADD THIS LINE FOR PREFERENCE MANAGER
     implementation(libs.androidx.preference.ktx)
     // ViewModel & LiveData for state management
@@ -240,4 +243,5 @@ dependencies {
 
     // Unit Tests
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }
