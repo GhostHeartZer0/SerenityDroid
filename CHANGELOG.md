@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Version 1.0.0 - TBD
 Stable release
 
+## Dependency Security Updates - 2026-12-07
+- **`llama.cpp` WebUI & UI npm lockfiles**:
+  - Upgraded `minimatch` (`11.0.1` -> `11.0.10`) in `app/src/main/cpp/llama.cpp/tools/server/webui/package.json` (`overrides`) and `package-lock.json`.
+  - Upgraded `glob` (`14.0.2` -> `14.0.8`, via `overrides` in `package.json`) and `terser` (`5.49.0` -> `5.51.4`) in `app/src/main/cpp/llama.cpp/tools/ui/package-lock.json`.
+
 ## PQC v2 Migration (Wave 2) - 2026-12-06
 - **Gradle, ProGuard & Manifest**:
   - Added `org.bouncycastle:bcprov-jdk18on:1.87` and `org.json:json:20240303` (`testImplementation`) in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
