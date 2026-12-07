@@ -48,9 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.serenitydroid.net.GoogleDriveDownloader
-import com.example.serenitydroid.ui.theme.SerenityDroidTheme
 import com.example.serenitydroid.ui.theme.SerenityAccent
 import com.example.serenitydroid.ui.theme.SerenityBackground
+import com.example.serenitydroid.ui.theme.SerenityDroidTheme
 import com.example.serenitydroid.ui.theme.SerenityInference
 import com.example.serenitydroid.ui.theme.SerenitySurface
 import com.example.serenitydroid.ui.theme.SerenityText
@@ -139,7 +139,7 @@ class ModelInstallerActivity : ComponentActivity() {
     }
 
     private fun resolveFileName(uri: Uri): String {
-        var name = "model.litertlm"
+        var name = "model.gguf"
         try {
             contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -151,7 +151,7 @@ class ModelInstallerActivity : ComponentActivity() {
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        if (name == "model.litertlm") {
+        if (name == "model.gguf") {
             val lastSegment = uri.lastPathSegment ?: ""
             val clean = lastSegment.substringAfterLast("/").substringAfterLast(":")
             if (clean.isNotBlank()) name = clean
@@ -174,7 +174,7 @@ fun ModelInstallerScreen(
     ) -> Unit
 ) {
     var driveUrl by remember { mutableStateOf("https://drive.google.com/drive/folders/137vu7Zw9HxOtsw-ChwNTyBZb3yAUZRc6") }
-    var targetFileName by remember { mutableStateOf("gemma-4-E2B-it_qualcomm_sm8750.litertlm") }
+    var targetFileName by remember { mutableStateOf("gemma-4-E4B-it-heretic-QAT-UD-Q4_K_XL_GHZ-doctor.gguf") }
     var isDownloading by remember { mutableStateOf(false) }
     var downloadedBytes by remember { mutableStateOf(0L) }
     var totalBytes by remember { mutableStateOf(0L) }
@@ -220,7 +220,7 @@ fun ModelInstallerScreen(
             OutlinedTextField(
                 value = targetFileName,
                 onValueChange = { targetFileName = it },
-                label = { Text("Target Save Filename (.litertlm)") },
+                label = { Text("Target Save Filename (.gguf)") },
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = SerenityAccent,
@@ -308,17 +308,10 @@ fun ModelInstallerScreen(
             ) {
                 Button(
                     onClick = onSelectLocalFile,
-                    colors = ButtonDefaults.buttonColors(containerColor = SerenitySurface),
-                    modifier = Modifier.weight(1f).height(48.dp)
-                ) {
-                    Text("SELECT LOCAL FILE", color = SerenityAccent, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                }
-                Button(
-                    onClick = onSelectLocalFile,
                     colors = ButtonDefaults.buttonColors(containerColor = SerenityAccent),
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("gguf to LiteRT-LM", color = SerenityBackground, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                    Text("SELECT LOCAL GGUF FILE", color = SerenityBackground, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 }
             }
         }

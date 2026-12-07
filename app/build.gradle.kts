@@ -34,8 +34,7 @@ android {
                     "-DGGML_VULKAN=OFF",
                     "-DGGML_HEXAGON=OFF",
                     "-DHEXAGON_SDK_ROOT=${System.getenv("HEXAGON_SDK_ROOT") ?: "C:/Qualcomm/AIStack/QAIRT/2.31.0.250130"}",
-                    "-DGGML_OPENMP=ON",
-                    "-DPython3_EXECUTABLE=C:/Users/ccrg6/AppData/Local/Microsoft/WindowsApps/python.exe"
+                    "-DGGML_OPENMP=OFF",
                 )
             }
         }
@@ -65,10 +64,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
-    androidResources {
-        noCompress += "litertlm"
-    }
-
     buildFeatures {
         compose = true
         viewBinding = true // You can keep this if you use both
@@ -84,11 +79,6 @@ android {
             pickFirsts.add("**/libQnn*.so")
             pickFirsts.add("**/libGenie*.so")
             pickFirsts.add("**/libomp.so")
-            pickFirsts.add("**/liblitert_dispatch.so")
-            pickFirsts.add("**/liblitert_npu_compiler.so")
-            pickFirsts.add("**/libLiteRtDispatch_Qualcomm.so")
-            pickFirsts.add("**/liblitertlm_jni.so")
-            pickFirsts.add("**/liblitert_jni.so")
             pickFirsts.add("**/libggml-htp-*.so")
         }
     }
@@ -105,13 +95,10 @@ android {
     }
 
     tasks.register("prepareNativeLibs") {
-        description = "Consolidates all native libraries (QAIRT SDK + LiteRT AARs) into the build folder with proper ARM64 filtering."
+        description = "Consolidates all native libraries (QAIRT SDK) into the build folder with proper ARM64 filtering."
         
         // Source paths
-        val toolsDir = File("C:/Users/ccrg6/Desktop/Desktop/Tools")
-        val qnnSDKLocalPath = "C:\\Qualcomm\\AIStack\\QAIRT\\2.31.0.250130"
-        val jitV79LibsPath = File(toolsDir, "litert_npu_runtime_libraries_jit/qualcomm_runtime_v79/src/main/jni/arm64-v8a")
-        val jitV81LibsPath = File(toolsDir, "litert_npu_runtime_libraries_jit/qualcomm_runtime_v81/src/main/jni/arm64-v8a")
+        val qnnSDKLocalPath = File(System.getenv("HEXAGON_SDK_ROOT") ?: "C:\\Qualcomm\\AIStack\\QAIRT\\2.31.0.250130")
         val arm64Dir = libsDir.get().dir("arm64-v8a").asFile
 
         doLast {
@@ -122,7 +109,7 @@ android {
             }
             arm64Dir.mkdirs()
 
-            // 2. Extract from AARs and JARs (LiteRT, LiteRT-LM, etc.)
+            // 2. Extract from AARs and JARs
             val preferredMarkers = listOf("arm64-v8a", "linux-aarch64", "android-arm64", "arm64")
             val excludedMarkers = listOf("x86_64", "x86", "armeabi-v7a", "linux-x86_64", "i386", "darwin")
 
@@ -151,55 +138,31 @@ android {
             }
 
             // 3. Copy from Qualcomm QAIRT SDK (Standard Stubs & HTP binaries)
-            copy {
-                duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-                from(qnnSDKLocalPath) {
-                    include("**/lib/aarch64-android/libQnnHtp.so")
-                    include("**/lib/aarch64-android/libQnnHtpPrepare.so")
-                    include("**/lib/aarch64-android/libQnnSystem.so")
-                    include("**/lib/aarch64-android/libQnnSaver.so")
-                    include("**/lib/aarch64-android/libQnnTFLiteDelegate.so")
-                    include("**/lib/aarch64-android/libomp.so")
-                    
-                    // V79 Support (Snapdragon 8 Gen 3)
-                    include("**/lib/hexagon-v79/unsigned/libQnnHtpV79Skel.so")
-                    include("**/lib/aarch64-android/libQnnHtpV79Stub.so")
-                    
-                    // V81 Support (Snapdragon 8 Elite / SM8750)
-                    include("**/lib/hexagon-v81/unsigned/libQnnHtpV81Skel.so")
-                    include("**/lib/aarch64-android/libQnnHtpV81Stub.so")
-                    
-                    eachFile { path = name }
-
-                }
-                into(arm64Dir)
-                includeEmptyDirs = false
-            }
-
-            // 4. Copy and Rename LiteRT JIT Libraries (Prefer V81 if available, otherwise V79)
-            val selectedJitPath = if (jitV81LibsPath.exists()) {
-                println("[PrepareNative] Using V81 JIT Dispatcher (Snapdragon 8 Elite)")
-                jitV81LibsPath
-            } else {
-                println("[PrepareNative] Falling back to V79 JIT Dispatcher")
-                jitV79LibsPath
-            }
-
-            copy {
-                duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-                from(selectedJitPath) {
-                    include("libLiteRtDispatch_Qualcomm.so")
-                    include("libLiteRtCompilerPlugin_Qualcomm.so")
-                    
-                    rename { fileName ->
-                        when (fileName) {
-                            "libLiteRtDispatch_Qualcomm.so" -> "liblitert_dispatch.so"
-                            "libLiteRtCompilerPlugin_Qualcomm.so" -> "liblitert_npu_compiler.so"
-                            else -> fileName
-                        }
+            if (qnnSDKLocalPath.exists()) {
+                copy {
+                    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+                    from(qnnSDKLocalPath) {
+                        include("**/lib/aarch64-android/libQnnHtp.so")
+                        include("**/lib/aarch64-android/libQnnHtpPrepare.so")
+                        include("**/lib/aarch64-android/libQnnSystem.so")
+                        include("**/lib/aarch64-android/libQnnSaver.so")
+                        include("**/lib/aarch64-android/libomp.so")
+                        
+                        // V79 Support (Snapdragon 8 Gen 3)
+                        include("**/lib/hexagon-v79/unsigned/libQnnHtpV79Skel.so")
+                        include("**/lib/aarch64-android/libQnnHtpV79Stub.so")
+                        
+                        // V81 Support (Snapdragon 8 Elite / SM8750)
+                        include("**/lib/hexagon-v81/unsigned/libQnnHtpV81Skel.so")
+                        include("**/lib/aarch64-android/libQnnHtpV81Stub.so")
+                        
+                        eachFile { path = name }
                     }
+                    into(arm64Dir)
+                    includeEmptyDirs = false
                 }
-                into(arm64Dir)
+            } else {
+                println("[PrepareNative] QAIRT SDK path not found: ${qnnSDKLocalPath.absolutePath}, skipping QAIRT copy.")
             }
 
             println("[PrepareNative] Sync complete. ARM64 directory: ${arm64Dir.absolutePath}")
@@ -236,6 +199,9 @@ dependencies {
     // ADD THIS LINE FOR JSON PARSING
     implementation(libs.gson)
 
+    // Post-Quantum Cryptography (BC 1.87 Lightweight API)
+    implementation(libs.bcprov)
+
     // ADD THIS LINE FOR PREFERENCE MANAGER
     implementation(libs.androidx.preference.ktx)
     // ViewModel & LiveData for state management
@@ -250,12 +216,6 @@ dependencies {
 
     // Qualcomm QNN & NPU Support
     implementation(libs.qnn.runtime)
-    implementation(libs.qnn.litert.delegate)
-
-    // LiteRT-LM for on-device inference
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.15.0")
-    implementation("com.google.ai.edge.litert:litert:2.1.6")
-    implementation("com.google.ai.edge.litert:litert-gpu:1.4.2")
 
     // Jetpack Compose Dependencies
     implementation(platform(libs.androidx.compose.bom))
@@ -283,4 +243,5 @@ dependencies {
 
     // Unit Tests
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
 }
