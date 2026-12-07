@@ -11,11 +11,13 @@ import androidx.core.view.WindowCompat
 
 private val SerenityColorScheme = darkColorScheme(
     primary = SerenityAccent,
-    secondary = SerenityInference,
+    secondary = SerenityBlueViolet,
+    tertiary = SerenityPurpleAccent,
     background = SerenityBackground,
     surface = SerenitySurface,
     onPrimary = SerenityBackground,
-    onSecondary = SerenityBackground,
+    onSecondary = SerenityText,
+    onTertiary = SerenityText,
     onBackground = SerenityText,
     onSurface = SerenityText,
     error = SerenityError

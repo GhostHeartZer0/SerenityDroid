@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Version 1.0.0 - TBD
 Stable release
 
+## PQC v2 Migration (Wave 2) - 2026-12-06
+- **Gradle, ProGuard & Manifest**:
+  - Added `org.bouncycastle:bcprov-jdk18on:1.87` and `org.json:json:20240303` (`testImplementation`) in `gradle/libs.versions.toml` and `app/build.gradle.kts`.
+  - Added BouncyCastle keep rules (`org.bouncycastle.pqc.**`, `org.bouncycastle.crypto.**`) in `app/proguard-rules.pro`.
+  - Set `android:allowBackup="false"` in `app/src/main/AndroidManifest.xml`.
+- **PQC v2 Crypto, Keystore Vault, Bridge & Courier** (`app/src/main/java/com/example/serenitydroid/crypto/`):
+  - `PqcCrypto.kt`: Normative BouncyCastle 1.87 Lightweight API implementation (`IdentityPublicV2`/`IdentityPrivateV2`, `HybridKEMV2` X25519+ML-KEM-768, `HybridSigV2` Ed25519+Pure ML-DSA-65, `Argon2id` mobile profile, `SERENITY_ENCZ_V2`, `SERENITY_SMP_V2`, `SERENITY_JSON_V2`, `pqc_v2:`, and `SERENITY-BRIDGE-V2` framing).
+  - `AndroidKeystoreVault.kt`: Hardware-backed `AndroidKeyStore` AES-256-GCM wrapping key (`serenity_droid_pqc_master_v2`) protecting 32B master key + 160B `IdentityPrivateV2`, column sealing, and `SERENITY_ENCZ_V2` session persistence with transparent legacy `.json` read.
+  - `BrainukePqcBridgeClient.kt`: Paired PC Master <-> SerenityDroid 1-RTT bridge client (`POST /api/v2/bridge/handshake`) with monotonic `C2S`/`S2C` framing and `2^20`/3600s rekey enforcement.
+  - `PqcMailCourier.kt`: `SPC` courier parity (`serenity-peer://v2/`, `SERENITY_SMP_V2` `0x11`/`0x12`, sealed peer cache, v1 HMAC invite rejection).
+- **Encrypted Storage & Tests**:
+  - Wired `SERENITY_ENCZ_V2` session encryption in `ChatViewModel.kt` (lines 943-1075 only) and `pqc_v2:` sensitive settings helpers in `SettingsRepository.kt`.
+  - Added `app/src/test/resources/pqc_test_vectors.json` and `PqcCryptoV2Test.kt` verifying all 5 vector groups, 4 negative tamper cases, bridge handshake/replay, courier round-trip, and legacy session upgrade.
+
 ## Version 0.9.0 - TBD
 Clear TODO list
 
@@ -14,7 +28,16 @@ Clear TODO list
 Resolve multimodal and MTP
 Fully fix the thought channel
 
-## Version 0.7.2 - 2026-08-TBD
+## Version 0.7.2 - 2026-08-02
+- **Unblocked & Always-Editable Prompt Box**:
+  - Prompt text field (`OutlinedTextField`) and attachment button in [SerenityHomeScreen.kt](file:///S:/AndroidStudioProjects/SerenityDroid/app/src/main/java/com/example/serenitydroid/ui/SerenityHomeScreen.kt) remain active and enterable at all times (never grayed out or blocked).
+  - Users can compose, edit, or paste new messages while models are loading or during active generation.
+  - Sending a new prompt automatically stops any in-flight response generation and auto-loads the active model if not already initialized.
+- **Streaming State & Response Completion Fix**:
+  - Fixed LiteRT-LM stream collector in [InferenceManager.kt](file:///S:/AndroidStudioProjects/SerenityDroid/app/src/main/java/com/example/serenitydroid/engine/InferenceManager.kt) to calculate and emit text deltas instead of emitting full accumulated strings per token.
+  - Resolved string duplication and UI recomposition lag that left the progress bar stuck in `isGenerating` state after completing responses.
+  - Added `STOP_TAG_REGEX` evaluation and coroutine yielding (`ensureActive()`, `yield()`) to LiteRT-LM token collection to enable immediate response stream termination and clean cancellation.
+  - Guaranteed `_uiState.update { it.copy(isGenerating = false) }` runs safely in `onCompletion` under all execution outcomes in [ChatViewModel.kt](file:///S:/AndroidStudioProjects/SerenityDroid/app/src/main/java/com/example/serenitydroid/ChatViewModel.kt).
 - Fix GPU use crash
 
 ## Version 0.7.1 - 2026-08-02

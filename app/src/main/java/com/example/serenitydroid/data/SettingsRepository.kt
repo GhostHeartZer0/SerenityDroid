@@ -19,7 +19,11 @@ enum class HistoryLookupMode {
     NONE
 }
 
+const val DEFAULT_MODEL_DIRECTORY = "/storage/emulated/0/SerenityDroid/Models"
+
 data class SettingsData(
+    val modelDirectoryPath: String = DEFAULT_MODEL_DIRECTORY,
+    val includeAppInternalModels: Boolean = false,
     val backendMode: DeviceBackendMode = DeviceBackendMode.AUTO,
     val isAutoLoadOnStartup: Boolean = false,
     val isAppProfilingEnabled: Boolean = false,
@@ -60,7 +64,12 @@ data class SettingsData(
 class SettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
+    companion object {
+        const val DEFAULT_MODEL_DIRECTORY = com.example.serenitydroid.data.DEFAULT_MODEL_DIRECTORY
+    }
+
     private val prefs: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+    private val pqcVault by lazy { com.example.serenitydroid.crypto.AndroidKeystoreVault(context) }
     
     private val _settingsFlow = MutableStateFlow(loadSettings())
     val settingsFlow: StateFlow<SettingsData> = _settingsFlow.asStateFlow()
@@ -71,13 +80,23 @@ class SettingsRepository @Inject constructor(
             runCatching { RuntimeOption.valueOf(it) }.getOrNull() 
         }?.toSet() ?: RuntimeOption.ALL_LEAF_RUNTIMES
 
+        val modelDirectoryPath = prefs.getString("model_directory_path", DEFAULT_MODEL_DIRECTORY)
+            ?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL_DIRECTORY
+
         val backendMode = runCatching { DeviceBackendMode.valueOf(prefs.getString("backend_mode", DeviceBackendMode.AUTO.name)!!) }.getOrDefault(DeviceBackendMode.AUTO)
         val engineStr = prefs.getString("preferred_engine", "AUTO") ?: "AUTO"
-        val preferredEngine = try { com.example.serenitydroid.engine.EngineSelection.valueOf(engineStr) } catch (_: Exception) { com.example.serenitydroid.engine.EngineSelection.AUTO }
+        val preferredEngine = try {
+            val parsed = com.example.serenitydroid.engine.EngineSelection.valueOf(engineStr)
+            parsed
+        } catch (_: Exception) {
+            com.example.serenitydroid.engine.EngineSelection.LLAMA_CPP
+        }
         val lookupStr = prefs.getString("history_lookup_mode", HistoryLookupMode.SESSION.name) ?: HistoryLookupMode.SESSION.name
         val historyLookupMode = try { HistoryLookupMode.valueOf(lookupStr) } catch (_: Exception) { HistoryLookupMode.SESSION }
 
         return SettingsData(
+            modelDirectoryPath = modelDirectoryPath,
+            includeAppInternalModels = prefs.getBoolean("include_app_internal_models", false),
             backendMode = backendMode,
             isAutoLoadOnStartup = prefs.getBoolean("autoload_on_startup", false),
             isAppProfilingEnabled = prefs.getBoolean("app_profiling_enabled", false),
@@ -125,6 +144,8 @@ class SettingsRepository @Inject constructor(
 
     private fun saveSettings(data: SettingsData) {
         prefs.edit().apply {
+            putString("model_directory_path", data.modelDirectoryPath)
+            putBoolean("include_app_internal_models", data.includeAppInternalModels)
             putString("backend_mode", data.backendMode.name)
             putString("preferred_engine", data.preferredEngine.name)
             putBoolean("autoload_on_startup", data.isAutoLoadOnStartup)
@@ -161,5 +182,26 @@ class SettingsRepository @Inject constructor(
             putString("history_lookup_mode", data.historyLookupMode.name)
             apply()
         }
+    }
+
+    fun saveSensitiveString(key: String, value: String) {
+        val sealed = pqcVault.sealColumn("settings:$key", value)
+        prefs.edit().putString("pqc_v2_$key", sealed).remove(key).apply()
+    }
+
+    fun readSensitiveString(key: String): String? {
+        val sealed = prefs.getString("pqc_v2_$key", null)
+        if (sealed != null) {
+            require(sealed.startsWith("pqc_v2:")) { "Unsupported secret format for $key" }
+            return pqcVault.unsealColumn("settings:$key", sealed)
+        }
+        val legacy = prefs.getString(key, null) ?: return null
+        require(!legacy.startsWith("pqc_v1:")) { "pqc_v1 secrets are rejected" }
+        saveSensitiveString(key, legacy)
+        return legacy
+    }
+
+    fun removeSensitiveString(key: String) {
+        prefs.edit().remove("pqc_v2_$key").remove(key).apply()
     }
 }
